@@ -1,0 +1,175 @@
+/* 学生端主题：浅蓝色配色，与教师端/组长端的深蓝色形成层次区分 */
+body.student-theme {
+  --stu-primary: #3f8ef0;
+  --stu-primary-dark: #2f6fcc;
+  --stu-primary-light: #6fb1f8;
+  --stu-tint: #eaf3fe;
+  --stu-tint-2: #f5f9ff;
+
+  --el-color-primary: #3f8ef0;
+  --el-color-primary-light-3: #6fa9f2;
+  --el-color-primary-light-5: #96c2f7;
+  --el-color-primary-light-7: #c3dcfb;
+  --el-color-primary-light-8: #d7e8fc;
+  --el-color-primary-light-9: #e9f2fe;
+  --el-color-primary-dark-2: #2f6fcc;
+}
+
+body.student-theme .el-button--primary:not(.is-link):not(.is-text):not(.is-plain) {
+  background: linear-gradient(135deg, #5b9ff5, #3a7fd5);
+  border-color: transparent;
+  box-shadow: 0 4px 12px rgba(63, 142, 240, 0.26);
+}
+
+body.student-theme .el-button--primary:not(.is-link):not(.is-text):not(.is-plain):hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(63, 142, 240, 0.34);
+}
+
+body.student-theme .el-button--success:not(.is-link):not(.is-text):not(.is-plain) {
+  background: linear-gradient(135deg, #67c23a, #4fae2c);
+  border-color: transparent;
+}
+
+body.student-theme .el-input__wrapper.is-focus,
+body.student-theme .el-select__wrapper.is-focused,
+body.student-theme .el-textarea__inner:focus {
+  box-shadow: 0 0 0 3px rgba(63, 142, 240, 0.14) !important;
+}
+
+body.student-theme .el-table th.el-table__cell {
+  background: linear-gradient(90deg, #eff5fe, #f9fbff) !important;
+  color: #2c5c96 !important;
+}
+
+body.student-theme .el-table__row:hover > td.el-table__cell {
+  background: #f4f9ff !important;
+}
+
+body.student-theme .el-pagination .el-pager li.is-active {
+  background: linear-gradient(135deg, #5b9ff5, #3a7fd5) !important;
+  box-shadow: 0 4px 10px rgba(63, 142, 240, 0.28);
+}
+
+body.student-theme .el-tabs__active-bar {
+  background: linear-gradient(90deg, #5b9ff5, #3f8ef0);
+}
+
+body.student-theme .el-tabs__item.is-active {
+  color: #2f6fcc;
+}
+
+body.student-theme .el-link.el-link--primary {
+  color: #3f8ef0;
+}
+
+body.student-theme .el-link.el-link--primary:hover {
+  color: #5b9ff5;
+}
+
+body.student-theme .el-dialog {
+  border-radius: 18px;
+}
+
+body.student-theme .el-switch.is-checked .el-switch__core {
+  background: linear-gradient(135deg, #5b9ff5, #3a7fd5);
+  border-color: transparent;
+}
+
+/* 学生端用户下拉 */
+body.student-theme .user-dropdown-popper .user-menu-head {
+  background: linear-gradient(120deg, #eaf3fe, #ffffff);
+}
+
+body.student-theme .user-dropdown-popper .el-dropdown-menu__item:hover {
+  background: linear-gradient(90deg, #eaf3fe, #f7fbff);
+  color: #2f6fcc;
+}
+
+body.student-theme .user-dropdown-popper .el-dropdown-menu__item.logout-item:hover {
+  background: #fff1f0;
+  color: #e55353;
+}
+
+/* 学生端各页面顶部横幅 */
+body.student-theme .page-head {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 22px 26px;
+  margin-bottom: 18px;
+  border-radius: 18px;
+  color: #fff;
+  background: linear-gradient(120deg, #4a86d8 0%, #6ba4e8 55%, #92c2f2 100%);
+  box-shadow: 0 10px 26px rgba(63, 142, 240, 0.18);
+}
+
+body.student-theme .page-head::before {
+  content: '';
+  position: absolute;
+  right: -60px;
+  top: -90px;
+  width: 240px;
+  height: 240px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.22), transparent 70%);
+}
+
+body.student-theme .page-head::after {
+  content: '';
+  position: absolute;
+  left: 32%;
+  bottom: -110px;
+  width: 220px;
+  height: 220px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+body.student-theme .page-head > * {
+  position: relative;
+  z-index: 1;
+}
+
+body.student-theme .page-head h2 {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  color: #fff;
+}
+
+body.student-theme .page-head p {
+  margin: 7px 0 0;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.84);
+}
+
+body.student-theme .page-head .el-button {
+  background: rgba(255, 255, 255, 0.94) !important;
+  border-color: rgba(255, 255, 255, 0.7) !important;
+  color: #2f6fcc !important;
+  box-shadow: 0 4px 12px rgba(30, 80, 160, 0.16);
+}
+
+body.student-theme .page-head .el-button:hover {
+  background: #ffffff !important;
+  color: #3f8ef0 !important;
+  transform: translateY(-1px);
+}
+
+body.student-theme .page-head .el-button .el-icon {
+  color: currentColor;
+}
+
+/* 学生端卡片统一圆角与悬停 */
+body.student-theme .el-card {
+  border-radius: 14px;
+}
+
+body.student-theme .el-card:hover {
+  box-shadow: 0 12px 28px rgba(50, 110, 190, 0.1);
+}

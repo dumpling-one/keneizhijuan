@@ -1,0 +1,671 @@
+<template>
+  <div class="review-page">
+    <!-- 顶部筛选卡片 -->
+    <el-card class="filter-card" shadow="never">
+      <div class="filter-title">
+        <el-icon><Filter /></el-icon>
+        <span>学生作答筛选</span>
+        <span class="filter-tip">按 课程大类 → 课程小类/授课教师 → 学期 → 班级 → 学生 逐级筛选</span>
+      </div>
+      <div class="filter-row">
+        <!-- 1. 课程大类 -->
+        <div class="filter-item">
+          <label>课程大类</label>
+          <el-select v-model="selectedCategory" placeholder="请选择大类" clearable @change="onCategoryChange" style="width: 100%">
+            <el-option v-for="c in courseTree" :key="c.category" :label="c.category" :value="c.category" />
+          </el-select>
+        </div>
+        <!-- 2. 课程小类 + 授课教师 -->
+        <div class="filter-item">
+          <label>课程小类 / 授课教师</label>
+          <el-select v-model="selectedCourseId" placeholder="请选择课程" clearable :disabled="!selectedCategory" @change="onCourseChange" style="width: 100%">
+            <el-option
+              v-for="c in filteredCourses"
+              :key="c.id"
+              :label="`${c.course_name}${c.teacher_name ? ' · ' + c.teacher_name : ''}`"
+              :value="c.id"
+            />
+          </el-select>
+        </div>
+        <!-- 3. 学期 -->
+        <div class="filter-item">
+          <label>学期</label>
+          <el-select v-model="selectedSemester" placeholder="全部学期" clearable :disabled="!selectedCategory" @change="onSemesterChange" style="width: 100%">
+            <el-option v-for="s in semesterOptions" :key="s" :label="s" :value="s" />
+          </el-select>
+        </div>
+        <!-- 4. 班级 -->
+        <div class="filter-item">
+          <label>班级</label>
+          <el-select v-model="selectedClass" placeholder="全部班级" clearable :disabled="!selectedCourseId" @change="onClassChange" style="width: 100%">
+            <el-option v-for="c in classList" :key="c" :label="c" :value="c" />
+          </el-select>
+        </div>
+        <!-- 5. 学生 -->
+        <div class="filter-item">
+          <label>学生</label>
+          <el-select v-model="selectedStudentId" placeholder="全部学生" clearable :disabled="!selectedCourseId" filterable @change="onStudentChange" style="width: 100%">
+            <el-option
+              v-for="s in studentList"
+              :key="s.id"
+              :label="`${s.name}（${s.account}）`"
+              :value="s.id"
+            />
+          </el-select>
+        </div>
+      </div>
+    </el-card>
+
+    <!-- 试卷类型选项卡 + 作答记录 -->
+    <el-card class="list-card" shadow="never">
+      <el-tabs v-model="activeType" @tab-change="loadRecords">
+        <el-tab-pane label="全部" name="" />
+        <el-tab-pane label="考前练习" name="daily_practice" />
+        <el-tab-pane label="AI 定向补练卷" name="practice" />
+        <el-tab-pane label="摸底模拟考" name="pre_test" />
+        <el-tab-pane label="终结考试" name="final_test" />
+      </el-tabs>
+
+      <el-table :data="records" v-loading="loading" stripe style="width: 100%" empty-text="暂无作答记录">
+        <el-table-column prop="student_name" label="学生" width="110" />
+        <el-table-column prop="class_name" label="班级" width="120" show-overflow-tooltip />
+        <el-table-column prop="paper_title" label="试卷标题" min-width="200" show-overflow-tooltip />
+        <el-table-column label="类型" width="130">
+          <template #default="{ row }">
+            <el-tag size="small" :type="typeTagColor(row.paper_type)" effect="light">{{ typeLabel(row.paper_type) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="得分" width="90" align="center">
+          <template #default="{ row }">
+            <span :class="['score-text', Number(row.score) >= 60 ? 'pass' : 'fail']">{{ row.score }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="是否通过" width="100" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.is_pass ? 'success' : 'danger'">{{ row.is_pass ? '通过' : '未通过' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="submit_time" label="提交时间" width="170">
+          <template #default="{ row }">{{ formatTime(row.submit_time) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="110" fixed="right" align="center">
+          <template #default="{ row }">
+            <el-button type="primary" link size="small" @click="openDetail(row)">查看作答</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
+    <!-- 作答详情弹窗 -->
+    <el-dialog v-model="detailVisible" width="1000px" top="3vh" class="detail-dialog" destroy-on-close>
+      <template #header>
+        <div class="detail-header">
+          <div class="detail-title">{{ detail.paper?.title }}</div>
+          <div class="detail-meta" v-if="detail.record">
+            <el-tag size="small" :type="typeTagColor(detail.paper?.paper_type)">{{ typeLabel(detail.paper?.paper_type) }}</el-tag>
+            <span>学生：{{ detail.record.student_name }}（{{ detail.record.student_account }}）</span>
+            <span>班级：{{ detail.record.class_name || '—' }}</span>
+            <span>提交：{{ formatTime(detail.record.submit_time) }}</span>
+          </div>
+        </div>
+      </template>
+
+      <div v-loading="detailLoading" class="detail-body">
+        <!-- 得分横幅 -->
+        <div class="score-banner" :class="detail.record?.is_pass ? 'pass' : 'fail'">
+          <div class="score-main">
+            <span class="score-num">{{ detail.record?.score ?? '—' }}</span>
+            <span class="score-unit">分</span>
+          </div>
+          <div class="score-status">{{ detail.record?.is_pass ? '已通过' : '未通过' }}</div>
+          <div v-if="detail.summary" class="score-summary">{{ detail.summary }}</div>
+        </div>
+
+        <el-alert
+          class="manual-tip"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="AI 批阅可能存在误判，可在每题右侧直接修改得分；总分、是否通过、终结考试资格与徽章会同步更新"
+        />
+
+        <!-- 逐题详情 -->
+        <div v-for="(q, idx) in detail.questions" :key="q.id" class="q-item">
+          <div class="q-head">
+            <span class="q-no">{{ idx + 1 }}.</span>
+            <el-tag size="small" :type="qTypeColor(q.question_type)">{{ qTypeLabel(q.question_type) }}</el-tag>
+            <el-tag size="small" type="info">{{ diffLabel(q.difficulty) }}</el-tag>
+            <div class="q-score-editor">
+              <span class="q-score-label">本题得分</span>
+              <el-input-number
+                v-model="q.edit_score"
+                :min="0"
+                :max="Number(q.score)"
+                :step="1"
+                size="small"
+                controls-position="right"
+                style="width: 96px"
+              />
+              <span class="q-score-total">/ {{ q.score }} 分</span>
+              <el-button
+                size="small"
+                type="primary"
+                plain
+                :loading="savingQId === q.id"
+                @click="saveQuestionScore(q)"
+              >保存改分</el-button>
+              <el-icon v-if="q.is_correct === true" class="ok"><CircleCheckFilled /></el-icon>
+              <el-icon v-else-if="q.is_correct === false" class="no"><CircleCloseFilled /></el-icon>
+            </div>
+          </div>
+          <div class="q-title">{{ q.title }}</div>
+          <div v-if="q.question_type !== 'code'" class="q-options">
+            <div
+              v-for="opt in ['a','b','c','d']"
+              :key="opt"
+              v-show="q[`option_${opt}`]"
+              :class="['q-opt', { correct: isCorrectOption(q, opt), chosen: isChosen(q, opt) }]"
+            >
+              <b>{{ opt.toUpperCase() }}.</b> {{ q[`option_${opt}`] }}
+            </div>
+          </div>
+          <div class="q-answer-row">
+            <span class="lbl">学生作答：</span>
+            <span class="val student">{{ q.student_answer || '（未作答）' }}</span>
+          </div>
+          <div class="q-answer-row">
+            <span class="lbl">正确答案：</span>
+            <span class="val correct">{{ q.answer || '—' }}</span>
+          </div>
+          <div v-if="q.feedback" class="q-feedback">AI 点评：{{ q.feedback }}</div>
+          <div v-if="q.analysis" class="q-analysis">解析：{{ q.analysis }}</div>
+        </div>
+
+        <el-empty v-if="!detailLoading && (!detail.questions || detail.questions.length === 0)" description="该试卷暂无题目" />
+      </div>
+
+      <template #footer>
+        <div class="detail-footer">
+          <el-button @click="closeDetail">关闭</el-button>
+          <el-button type="warning" :loading="acting" @click="handleRedo">
+            <el-icon style="margin-right:4px"><RefreshLeft /></el-icon>打回重做
+          </el-button>
+          <el-button v-if="canHardDelete" type="danger" :loading="acting" @click="handleHardDelete">
+            <el-icon style="margin-right:4px"><DeleteFilled /></el-icon>彻底删除
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup>
+import { ref, computed, onMounted } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Filter, RefreshLeft, DeleteFilled, CircleCheckFilled, CircleCloseFilled } from '@element-plus/icons-vue'
+import {
+  getCourseTree, getReviewClasses, getReviewStudents,
+  getReviewRecords, getReviewRecordDetail, redoRecord, deleteReviewPaper,
+  adjustQuestionScore
+} from '@/api/review'
+
+// ===== 级联筛选 =====
+const courseTree = ref([])
+const selectedCategory = ref('')
+const selectedCourseId = ref(null)
+const selectedSemester = ref('')
+const selectedClass = ref('')
+const selectedStudentId = ref(null)
+const classList = ref([])
+const studentList = ref([])
+
+const categoryCourses = computed(() => {
+  const node = courseTree.value.find(c => c.category === selectedCategory.value)
+  return node ? node.courses : []
+})
+
+const semesterOptions = computed(() => {
+  const set = new Set(categoryCourses.value.map(c => c.semester).filter(Boolean))
+  return Array.from(set)
+})
+
+const filteredCourses = computed(() =>
+  categoryCourses.value.filter(c => !selectedSemester.value || c.semester === selectedSemester.value)
+)
+
+async function loadCourseTree() {
+  try {
+    courseTree.value = await getCourseTree() || []
+  } catch (e) {
+    ElMessage.error('加载课程失败')
+  }
+}
+
+function onCategoryChange() {
+  selectedCourseId.value = null
+  selectedSemester.value = ''
+  selectedClass.value = ''
+  selectedStudentId.value = null
+  classList.value = []
+  studentList.value = []
+  records.value = []
+}
+
+function onSemesterChange() {
+  const stillValid = filteredCourses.value.some(c => c.id === selectedCourseId.value)
+  if (stillValid) return
+  selectedCourseId.value = null
+  selectedClass.value = ''
+  selectedStudentId.value = null
+  classList.value = []
+  studentList.value = []
+  records.value = []
+}
+
+async function onCourseChange() {
+  selectedClass.value = ''
+  selectedStudentId.value = null
+  classList.value = []
+  studentList.value = []
+  records.value = []
+  if (!selectedCourseId.value) return
+  try {
+    classList.value = await getReviewClasses(selectedCourseId.value) || []
+    studentList.value = await getReviewStudents(selectedCourseId.value) || []
+  } catch (e) {
+    ElMessage.error('加载班级/学生失败')
+  }
+  loadRecords()
+}
+
+async function onClassChange() {
+  selectedStudentId.value = null
+  if (selectedCourseId.value) {
+    try {
+      studentList.value = await getReviewStudents(selectedCourseId.value, selectedClass.value || undefined) || []
+    } catch (e) {}
+  }
+  loadRecords()
+}
+
+function onStudentChange() {
+  loadRecords()
+}
+
+// ===== 作答记录 =====
+const activeType = ref('')
+const records = ref([])
+const loading = ref(false)
+
+async function loadRecords() {
+  if (!selectedCourseId.value) {
+    records.value = []
+    return
+  }
+  loading.value = true
+  try {
+    records.value = await getReviewRecords({
+      course_id: selectedCourseId.value,
+      class_name: selectedClass.value || undefined,
+      student_id: selectedStudentId.value || undefined,
+      paper_type: activeType.value || undefined
+    }) || []
+  } catch (e) {
+    ElMessage.error('加载作答记录失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+// ===== 详情弹窗 =====
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const acting = ref(false)
+const detail = ref({ record: null, paper: null, questions: [], summary: '', weak_points: [] })
+
+const canHardDelete = computed(() => ['daily_practice', 'practice'].includes(detail.value.paper?.paper_type))
+
+async function openDetail(row) {
+  detailVisible.value = true
+  detailLoading.value = true
+  detail.value = { record: null, paper: null, questions: [], summary: '', weak_points: [] }
+  try {
+    const res = await getReviewRecordDetail(row.record_id)
+    res.questions = (res.questions || []).map(q => ({
+      ...q,
+      edit_score: Number(q.got_score) || 0
+    }))
+    detail.value = res
+  } catch (e) {
+    ElMessage.error('加载作答详情失败')
+    detailVisible.value = false
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+// ===== 人工修正单题得分 =====
+const savingQId = ref(null)
+const BADGE_NAMES = {
+  pre_test_pass: '摸底达标',
+  final_unlock: '终结挑战者',
+  final_pass: '终结优胜',
+  first_practice: '初次练习',
+  practice_3: '勤学新星',
+  practice_10: '练习达人',
+  practice_excellent: '优秀练习生',
+  practice_perfect: '满分学霸'
+}
+
+async function saveQuestionScore(q) {
+  const score = Number(q.edit_score)
+  if (!Number.isFinite(score) || score < 0 || score > Number(q.score)) {
+    return ElMessage.warning(`得分需在 0 ~ ${q.score} 之间`)
+  }
+  savingQId.value = q.id
+  try {
+    const res = await adjustQuestionScore(detail.value.record.id, {
+      question_id: q.id,
+      score
+    })
+    q.got_score = score
+    q.is_correct = score >= Number(q.score)
+    detail.value.record.score = res.score
+    detail.value.record.is_pass = res.is_pass
+
+    let msg = `已保存，本次总分 ${res.score} 分`
+    if (['pre_test', 'practice'].includes(detail.value.paper?.paper_type)) {
+      msg += res.unlocked ? '，已解锁终结考试' : '，暂未解锁终结考试'
+    }
+    const extras = []
+    if (res.revoked_badges?.length) {
+      extras.push('收回徽章：' + res.revoked_badges.map(c => BADGE_NAMES[c] || c).join('、'))
+    }
+    if (res.new_badges?.length) {
+      extras.push('获得徽章：' + res.new_badges.map(b => b.name).join('、'))
+    }
+    ElMessage.success(extras.length ? `${msg}；${extras.join('；')}` : msg)
+    loadRecords()
+  } finally {
+    savingQId.value = null
+  }
+}
+
+function closeDetail() {
+  detailVisible.value = false
+}
+
+async function handleRedo() {
+  try {
+    await ElMessageBox.confirm(
+      `确定将「${detail.value.paper?.title}」打回给学生 ${detail.value.record?.student_name} 重做吗？该生当前作答记录将被清除。`,
+      '打回重做',
+      { confirmButtonText: '确定打回', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch { return }
+  acting.value = true
+  try {
+    const result = await redoRecord(detail.value.record.id)
+    const revoked = result?.revoked_badges || []
+    const badgeNames = {
+      pre_test_pass: '摸底达标',
+      final_unlock: '终结挑战者',
+      final_pass: '终结优胜',
+      first_practice: '初次练习',
+      practice_3: '勤学新星',
+      practice_10: '练习达人',
+      practice_excellent: '优秀练习生',
+      practice_perfect: '满分学霸'
+    }
+    if (revoked.length) {
+      ElMessage.success(`已打回，成绩归零，同时收回徽章：${revoked.map(c => badgeNames[c] || c).join('、')}`)
+    } else {
+      ElMessage.success('已打回，学生端可重新作答')
+    }
+    detailVisible.value = false
+    loadRecords()
+  } catch (e) {
+    ElMessage.error('操作失败')
+  } finally {
+    acting.value = false
+  }
+}
+
+async function handleHardDelete() {
+  try {
+    await ElMessageBox.confirm(
+      `彻底删除「${detail.value.paper?.title}」将同时删除该试卷的所有题目与所有学生作答记录，且不可恢复。确定继续吗？`,
+      '彻底删除',
+      { confirmButtonText: '彻底删除', cancelButtonText: '取消', type: 'error', confirmButtonClass: 'el-button--danger' }
+    )
+  } catch { return }
+  acting.value = true
+  try {
+    await deleteReviewPaper(detail.value.paper.id)
+    ElMessage.success('试卷已彻底删除')
+    detailVisible.value = false
+    loadRecords()
+  } catch (e) {
+    ElMessage.error('删除失败')
+  } finally {
+    acting.value = false
+  }
+}
+
+// ===== 工具函数 =====
+function typeLabel(t) {
+  return { daily_practice: '考前练习', practice: 'AI 定向补练', pre_test: '摸底模拟考', final_test: '终结考试' }[t] || t
+}
+function typeTagColor(t) {
+  return { daily_practice: 'success', practice: 'warning', pre_test: 'info', final_test: 'danger' }[t] || ''
+}
+function qTypeLabel(t) {
+  return { single: '单选题', multi: '多选题', code: '编程题' }[t] || t
+}
+function qTypeColor(t) {
+  return { single: '', multi: 'success', code: 'warning' }[t] || ''
+}
+function diffLabel(d) {
+  return { simple: '简单', middle: '中等', hard: '困难' }[d] || d
+}
+function formatTime(t) {
+  if (!t) return '—'
+  const d = new Date(t)
+  if (isNaN(d.getTime())) return t
+  const pad = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+function isCorrectOption(q, opt) {
+  const ans = String(q.answer || '').toUpperCase()
+  return ans.split(/[,\s]/).includes(opt.toUpperCase())
+}
+function isChosen(q, opt) {
+  const ans = String(q.student_answer || '').toUpperCase()
+  return ans.split(/[,\s]/).includes(opt.toUpperCase())
+}
+
+onMounted(loadCourseTree)
+</script>
+
+<style scoped>
+.review-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 筛选卡片 */
+.filter-card {
+  border-radius: 12px;
+  background: linear-gradient(135deg, #ffffff 0%, #f7faff 100%);
+  border: 1px solid #e8f0fe;
+}
+.filter-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #1d5ba0;
+  margin-bottom: 16px;
+}
+.filter-tip {
+  font-size: 12px;
+  font-weight: 400;
+  color: #909399;
+  margin-left: 8px;
+}
+.filter-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 16px;
+}
+.filter-item label {
+  display: block;
+  font-size: 13px;
+  color: #606266;
+  margin-bottom: 6px;
+  font-weight: 500;
+}
+
+/* 列表卡片 */
+.list-card {
+  border-radius: 12px;
+}
+.score-text {
+  font-weight: 700;
+  font-size: 15px;
+}
+.score-text.pass { color: #67c23a; }
+.score-text.fail { color: #f56c6c; }
+
+/* 详情弹窗 */
+.detail-header .detail-title {
+  font-size: 18px;
+  font-weight: 600;
+  color: #303133;
+  margin-bottom: 8px;
+}
+.detail-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13px;
+  color: #606266;
+}
+.detail-body {
+  max-height: 60vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.score-banner {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 16px 20px;
+  border-radius: 10px;
+  margin-bottom: 16px;
+  color: #fff;
+}
+.score-banner.pass { background: linear-gradient(135deg, #67c23a, #85ce61); }
+.score-banner.fail { background: linear-gradient(135deg, #f56c6c, #fab6b6); }
+.score-main { display: flex; align-items: baseline; }
+.score-num { font-size: 38px; font-weight: 700; line-height: 1; }
+.score-unit { font-size: 16px; margin-left: 4px; }
+.score-status { font-size: 16px; font-weight: 600; }
+.score-summary { font-size: 13px; opacity: 0.95; flex: 1; line-height: 1.5; }
+
+.q-item {
+  position: relative;
+  border: 1px solid #eaf1fb;
+  border-radius: 14px;
+  padding: 16px 18px 14px 20px;
+  margin-bottom: 12px;
+  background: #ffffff;
+  box-shadow: 0 4px 14px rgba(31, 92, 158, 0.04);
+  overflow: hidden;
+}
+
+.q-item::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: #c0c4cc;
+}
+
+.q-item:has(.q-score-editor .ok)::before {
+  background: #67c23a;
+}
+
+.q-item:has(.q-score-editor .no)::before {
+  background: #f56c6c;
+}
+
+.q-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.q-no { font-weight: 700; color: #17324d; }
+.q-score-editor {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #f7faff;
+  border: 1px solid #e8f0fe;
+}
+.q-score-label { font-size: 12px; color: #7a90a8; }
+.q-score-total { font-size: 12px; color: #8aa0b6; }
+.q-score-editor .ok { color: #67c23a; font-size: 18px; }
+.q-score-editor .no { color: #f56c6c; font-size: 18px; }
+
+.manual-tip {
+  margin-bottom: 14px;
+  border-radius: 10px;
+}
+.q-title { font-size: 14px; color: #303133; line-height: 1.6; margin-bottom: 6px; white-space: pre-wrap; }
+.q-options { padding-left: 18px; margin-bottom: 6px; }
+.q-opt {
+  font-size: 13px;
+  color: #606266;
+  line-height: 1.9;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.q-opt.correct { background: #f0f9eb; color: #67c23a; font-weight: 600; }
+.q-opt.chosen { text-decoration: underline; }
+.q-answer-row { font-size: 13px; margin: 2px 0; }
+.q-answer-row .lbl { color: #909399; }
+.q-answer-row .val.student { color: #1d5ba0; font-weight: 600; }
+.q-answer-row .val.correct { color: #67c23a; font-weight: 600; }
+.q-feedback {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #e6a23c;
+  background: #fdf6ec;
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+.q-analysis {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #909399;
+  line-height: 1.6;
+}
+
+.detail-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+</style>
