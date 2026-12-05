@@ -31,7 +31,12 @@ function validatePassword(password) {
 
 // 头像存储目录
 const AVATAR_DIR = path.join(__dirname, '../../uploads/avatars');
-if (!fs.existsSync(AVATAR_DIR)) fs.mkdirSync(AVATAR_DIR, { recursive: true });
+try {
+  if (!fs.existsSync(AVATAR_DIR)) fs.mkdirSync(AVATAR_DIR, { recursive: true });
+} catch (err) {
+  // 云端函数文件系统只读时忽略，头像实际存对象存储
+  console.warn('本地头像目录不可写，已忽略:', err.message);
+}
 
 const avatarUpload = multer({
   storage: multer.memoryStorage(),

@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHashHistory } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { ElMessage } from 'element-plus'
 
@@ -148,7 +148,8 @@ const routes = [
 ]
 
 const router = createRouter({
-  history: createWebHistory('/'),
+  // 使用 hash 模式：静态托管不支持单页应用回退，刷新子页面会 404
+  history: createWebHashHistory('/'),
   routes
 })
 

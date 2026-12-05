@@ -18,7 +18,12 @@ const { deletePaperCascade } = require('../utils/paperSync');
 const { saveFile, deleteFile, readFile } = require('../utils/storage');
 
 const PAPER_DIR = path.join(__dirname, '../../uploads/papers');
-if (!fs.existsSync(PAPER_DIR)) fs.mkdirSync(PAPER_DIR, { recursive: true });
+try {
+  if (!fs.existsSync(PAPER_DIR)) fs.mkdirSync(PAPER_DIR, { recursive: true });
+} catch (err) {
+  // 云端函数文件系统只读时忽略，试卷文件实际存对象存储
+  console.warn('本地试卷目录不可写，已忽略:', err.message);
+}
 
 const paperUpload = multer({
   storage: multer.memoryStorage(),

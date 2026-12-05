@@ -14,7 +14,12 @@ const { extractText } = require('../utils/fileText');
 const { saveFile, readFile, deleteFile } = require('../utils/storage');
 
 const UPLOAD_DIR = path.join(__dirname, '../../uploads');
-if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+try {
+  if (!fs.existsSync(UPLOAD_DIR)) fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+} catch (err) {
+  // 云端函数文件系统只读时忽略，资源文件实际存对象存储
+  console.warn('本地上传目录不可写，已忽略:', err.message);
+}
 
 const upload = multer({ 
   storage: multer.memoryStorage(),
