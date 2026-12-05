@@ -35,7 +35,7 @@ const pgPool = new Pool({
   ssl: { rejectUnauthorized: false },
   // Supabase 连接池默认 UTC，这里通过连接启动参数把会话时区设为北京时间
   options: '-c timezone=Asia/Shanghai',
-  max: 10,
+  max: Number(process.env.PG_POOL_MAX || 10),
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 15000
 });

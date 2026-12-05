@@ -37,6 +37,12 @@ app.use('/api', require('./routes/stats')); // 学情、权限、答疑
 
 // 错误处理中间件
 app.use((err, req, res, next) => {
+  if (err && err.code === 'LIMIT_FILE_SIZE') {
+    return res.status(413).json({ code: 413, msg: '文件过大：单个文件不能超过 4MB，请压缩后重试' });
+  }
+  if (err && (err.name === 'MulterError' || err.message === '不支持的文件类型')) {
+    return res.status(400).json({ code: 400, msg: '文件上传失败：' + err.message });
+  }
   console.error('❌ 服务器错误:', err);
   res.status(500).json({ code: 500, msg: err.message || '服务器内部错误' });
 });
@@ -46,11 +52,16 @@ app.use((req, res) => {
   res.status(404).json({ code: 404, msg: '接口不存在' });
 });
 
-app.listen(PORT, () => {
-  console.log(`\n🚀 课内智卷 API 服务启动成功`);
-  console.log(`📡 接口地址: http://localhost:${PORT}`);
-  console.log(`📚 上传资源: http://localhost:${PORT}/uploads`);
-  console.log(`\n✅ 登录账号:`);
-  console.log(`   课程组长: leader / 123456`);
-  console.log(`\n🔴 智能体模块已加载（${process.env.AI_PROVIDER || 'deepseek'}）：文档解析 | 试卷批阅 | 变式出题 | 答疑\n`);
-});
+// 本地直接运行时监听端口；部署到 Vercel 时由 serverless 函数调用 app
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`\n🚀 课内智卷 API 服务启动成功`);
+    console.log(`📡 接口地址: http://localhost:${PORT}`);
+    console.log(`📚 上传资源: http://localhost:${PORT}/uploads`);
+    console.log(`\n✅ 登录账号:`);
+    console.log(`   课程组长: leader / 123456`);
+    console.log(`\n🔴 智能体模块已加载（${process.env.AI_PROVIDER || 'deepseek'}）：文档解析 | 试卷批阅 | 变式出题 | 答疑\n`);
+  });
+}
+
+module.exports = app;

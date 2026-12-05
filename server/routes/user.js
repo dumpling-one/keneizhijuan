@@ -45,7 +45,7 @@ const avatarUpload = multer({
 // Excel 文件在内存中解析，不落盘
 const excelUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 10 * 1024 * 1024 },
+  limits: { fileSize: 4 * 1024 * 1024 },
   fileFilter: (req, file, cb) => {
     const ext = require('path').extname(file.originalname).toLowerCase();
     if (['.xlsx', '.xls'].includes(ext)) return cb(null, true);
