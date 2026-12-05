@@ -1,0 +1,1 @@
+function o(t,r="—"){if(!t)return r;const e=t instanceof Date?t:new Date(t);if(Number.isNaN(e.getTime()))return typeof t=="string"?t:r;const n=i=>String(i).padStart(2,"0");return`${e.getFullYear()}-${n(e.getMonth()+1)}-${n(e.getDate())} ${n(e.getHours())}:${n(e.getMinutes())}`}export{o as f};

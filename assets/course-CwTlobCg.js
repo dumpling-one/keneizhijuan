@@ -1,0 +1,1 @@
+function r(a,e=!1){if(!a)return"";const n=a.course_name||"",t=a.teacher_name?` - ${a.teacher_name}`:"",c=a.class_name?`（${a.class_name}）`:"";return`${e&&a.category_name?`${a.category_name} / `:""}${n}${t}${c}`}export{r as c};

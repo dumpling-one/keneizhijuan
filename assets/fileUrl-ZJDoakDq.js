@@ -1,0 +1,1 @@
+const l="https://uujfxlehoglxuztscdos.supabase.co".replace(/\/+$/,""),o="uploads";function r(s){if(!s)return"";const e=String(s);if(/^https?:\/\//i.test(e))return e;let t=e.replace(/\\/g,"/");return t.startsWith("/uploads/")?t=t.slice(9):t.startsWith("uploads/")&&(t=t.slice(8)),t=t.replace(/^\/+/,""),l?`${l}/storage/v1/object/public/${o}/${t}`:`/uploads/${t}`}export{r as f};
