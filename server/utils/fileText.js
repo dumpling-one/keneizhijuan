@@ -153,7 +153,9 @@ async function extractText(filePath, fileType) {
     // docx / doc 或未知 zip：先尝试 Word，再尝试 pptx
     try {
       const mammoth = require('mammoth');
-      const result = await mammoth.extractRawText({ path: filePath });
+      // filePath 可能是内存 Buffer（multer memoryStorage 场景）或磁盘路径，
+      // 统一用已就绪的 buf 入参，避免把 Buffer 当路径传给 mammoth 导致解析为空
+      const result = await mammoth.extractRawText({ buffer: buf });
       if (result && result.value && result.value.trim()) return result.value;
     } catch (err) {
       console.warn('⚠️ Word 文本提取失败:', err.message);

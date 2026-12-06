@@ -1,5 +1,11 @@
 <template>
   <div class="paper-manage">
+    <div class="page-head">
+      <div>
+        <h2 class="page-title">试卷管理</h2>
+        <p class="page-sub">按课程与学期组织试卷，支持手动上传整理与 AI 一键生成</p>
+      </div>
+    </div>
     <el-card shadow="never" class="main-card">
       <!-- 顶部筛选 -->
       <div class="filter-bar">
@@ -161,25 +167,57 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.paper-manage {
+  padding: 2px 2px 0;
+}
+
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin: 2px 2px 14px;
+}
+
+.page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ink-900);
+  letter-spacing: 0.3px;
+}
+
+.page-sub {
+  margin: 5px 0 0;
+  font-size: 13px;
+  color: var(--ink-500);
+}
+
 .main-card {
-  border-radius: 12px;
-  border: none;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-sm);
 }
 
 .filter-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 14px 16px;
+  margin-bottom: 6px;
+  background: linear-gradient(180deg, #f8fbff 0%, #f3f7fc 100%);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
 }
 
 .filter-label {
-  font-size: 14px;
-  color: #606266;
-  font-weight: 500;
+  font-size: 13.5px;
+  color: var(--ink-500);
+  font-weight: 600;
 }
 
 .create-btn {
   margin-left: auto;
+  font-weight: 600;
 }
 </style>

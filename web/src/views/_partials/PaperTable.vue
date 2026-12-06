@@ -428,10 +428,15 @@ async function handleDelete(row) {
 .preview-meta {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 14px;
   font-size: 13px;
   color: #7a90a8;
+  padding: 10px 14px;
   margin-bottom: 14px;
+  background: linear-gradient(90deg, #f0f7ff, #f8fbff);
+  border: 1px solid #e2edf9;
+  border-radius: 10px;
 }
 
 .duration-tip {
@@ -492,12 +497,22 @@ async function handleDelete(row) {
 }
 
 .preview-question {
-  padding: 14px 0;
-  border-bottom: 1px dashed #ebeef5;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  background: #fbfcfe;
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--brand-accent);
+  border-radius: 10px;
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.preview-question:hover {
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
 }
 
 .preview-question:last-child {
-  border-bottom: none;
+  margin-bottom: 0;
 }
 
 .pq-head {

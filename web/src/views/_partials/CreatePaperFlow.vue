@@ -412,6 +412,9 @@ async function doManual() {
       return
     }
     step.value = 'preview'
+  } catch (_) {
+    // 错误提示已由 request 拦截器统一弹出，这里只清理已创建的空试卷骨架
+    await cleanupOrphan()
   } finally {
     generating.value = false
   }
@@ -443,6 +446,9 @@ async function doAI() {
       return
     }
     step.value = 'preview'
+  } catch (_) {
+    // 错误提示已由 request 拦截器统一弹出，这里只清理已创建的空试卷骨架
+    await cleanupOrphan()
   } finally {
     generating.value = false
   }
@@ -511,18 +517,19 @@ async function confirmSchedule() {
 }
 .mode-card {
   flex: 1;
-  border: 1px solid #e4e7ed;
-  border-radius: 12px;
-  padding: 28px 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 30px 20px;
   text-align: center;
   cursor: pointer;
-  transition: all 0.2s;
-  background: #fff;
+  transition: all 0.22s ease;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fbff 100%);
+  box-shadow: var(--shadow-xs);
 }
 .mode-card:hover {
-  border-color: #1d5ba0;
-  box-shadow: 0 4px 14px rgba(43, 120, 228, 0.18);
-  transform: translateY(-2px);
+  border-color: var(--brand-accent);
+  box-shadow: 0 8px 22px rgba(43, 120, 228, 0.18);
+  transform: translateY(-3px);
 }
 .mode-icon {
   width: 64px;
@@ -587,11 +594,18 @@ async function confirmSchedule() {
   color: #1d5ba0;
 }
 .q-card {
-  border: 1px solid #ebeef5;
-  border-radius: 8px;
-  padding: 12px 14px;
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--brand-accent);
+  border-radius: 10px;
+  padding: 14px 16px;
   margin-bottom: 12px;
-  background: #fafbfc;
+  background: #fbfcfe;
+  box-shadow: var(--shadow-xs);
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+.q-card:hover {
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
 }
 .q-head {
   display: flex;

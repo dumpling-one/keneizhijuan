@@ -45,6 +45,16 @@ request.interceptors.response.use(
       return Promise.reject(new Error(res.msg || '请求失败'))
     }
 
+    // 平台网关返回的非标准错误体（如 {"error":"request_timeout"}），没有 code 字段。
+    // 若直接放行会被业务层当成正常 data，导致 questions 为空、误报“AI 未能生成题目”。
+    if (res && res.error) {
+      const msg = res.error === 'request_timeout'
+        ? '请求超时，AI 生成可能仍在进行，请适当减少题量或降低编程题数量后重试'
+        : (typeof res.error === 'string' ? res.error : '请求失败')
+      ElMessage.error(msg)
+      return Promise.reject(new Error(msg))
+    }
+
     // 若后端直接返回数据（无 code 包装），兼容处理
     return res
   },

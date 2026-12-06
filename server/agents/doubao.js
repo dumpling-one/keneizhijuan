@@ -541,7 +541,11 @@ ${paperType === 'daily_practice' ? '- 这是不计入考试成绩的平时练习
     }
   ];
 
-  const enableThinking = paperType === 'daily_practice' || !!customCounts;
+  // 统一关闭思考：思维链会先输出一段推理再给正文，显著增加耗时（实测翻倍），
+  // 云端部署平台网关有 30s 硬超时，默认 20 题（含编程题）开启思考极易超时，
+  // 导致前端拿到 {error:"request_timeout"} 被误判为“AI 未能生成题目”。
+  // 关闭后出题质量仍达标（JSON 格式有效），优先保证可用性。
+  const enableThinking = false;
   const maxTok = (paperType === 'daily_practice' || customCounts) ? 16384 : 8192;
 
   let result = await callModel(
