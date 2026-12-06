@@ -11,6 +11,7 @@ const XLSX = require('xlsx');
 const pool = require('../utils/db');
 const { success, fail } = require('../utils/response');
 const { auth, roleCheck } = require('../middleware/auth');
+const { recordLogin } = require('../middleware/audit');
 const { saveFile, deleteFile } = require('../utils/storage');
 const jwt = require('jsonwebtoken');
 const JWT_SECRET = process.env.JWT_SECRET || 'java_exam_system_secret_key_2024';
@@ -115,6 +116,9 @@ router.post('/login', async (req, res) => {
         avatar: user.avatar || null
       }
     }, '登录成功');
+
+    // 记录登录日志 + 更新最后登录时间/IP（不阻塞响应）
+    recordLogin({ id: user.id, name: user.name, role: user.role }, req).catch(() => {});
   } catch (err) {
     console.error(err);
     fail(res, '登录失败');

@@ -162,6 +162,62 @@
         </el-card>
       </el-col>
 
+      <!-- 设备与操作监控（仅课程组长） -->
+      <el-col v-if="userStore.isLeader" :xs="24" :md="24">
+        <el-card shadow="never" class="setting-card monitor-card">
+          <template #header>
+            <div class="card-title">
+              <el-icon><Monitor /></el-icon>设备与操作监控
+              <el-badge :value="onlineUsers.length" class="online-badge" type="success" />
+              <div class="monitor-head-right">
+                <span class="monitor-tip">自动覆盖 Web / App / 共享前端</span>
+                <el-button :icon="Refresh" circle size="small" :loading="onlineLoading" @click="loadOnline" title="刷新" />
+              </div>
+            </div>
+          </template>
+
+          <el-table :data="onlineUsers" v-loading="onlineLoading" empty-text="当前没有在线用户" size="default">
+            <el-table-column label="用户" min-width="160">
+              <template #default="{ row }">
+                <div class="mon-user">
+                  <el-avatar :size="32">{{ (row.name || '?').charAt(0) }}</el-avatar>
+                  <div>
+                    <div class="mon-name">
+                      {{ row.name }}
+                      <el-tag size="small" :type="row.role === 'student' ? '' : (row.role === 'teacher' ? 'warning' : 'danger')">
+                        {{ roleLabel(row.role) }}
+                      </el-tag>
+                    </div>
+                    <div class="mon-sub">{{ row.account }}{{ row.class_name ? ' · ' + row.class_name : '' }}</div>
+                  </div>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="来源" width="90">
+              <template #default="{ row }"><el-tag size="small" effect="plain">{{ row.last_source || 'Web' }}</el-tag></template>
+            </el-table-column>
+            <el-table-column label="最后活跃" width="160">
+              <template #default="{ row }">{{ fmtTime(row.last_active_at) }}</template>
+            </el-table-column>
+            <el-table-column label="今日操作" width="90" align="center">
+              <template #default="{ row }"><b>{{ row.today_ops }}</b></template>
+            </el-table-column>
+            <el-table-column label="最后登录" width="160">
+              <template #default="{ row }">{{ fmtTime(row.last_login_at) }}</template>
+            </el-table-column>
+            <el-table-column label="IP" width="130">
+              <template #default="{ row }"><span class="mon-ip">{{ row.last_ip || '--' }}</span></template>
+            </el-table-column>
+            <el-table-column label="操作" width="140" fixed="right">
+              <template #default="{ row }">
+                <el-button type="primary" link :icon="View" @click="openDetail(row)">详情</el-button>
+                <el-button type="danger" link :icon="Delete" :loading="rollingBack" @click="handleRollback(row)">撤回</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-card>
+      </el-col>
+
       <!-- 修改学生密码 -->
       <el-col :xs="24" :md="24">
         <el-card shadow="never" class="setting-card">
@@ -293,6 +349,42 @@
       </el-col>
     </el-row>
 
+    <!-- 操作详情抽屉 -->
+    <el-drawer v-model="detailVisible" :title="detailUser ? `操作详情 · ${detailUser.name}` : '操作详情'" size="640px" destroy-on-close>
+      <div v-if="detailUser" class="log-meta">
+        <el-tag>账号：{{ detailUser.account }}</el-tag>
+        <el-tag type="info">角色：{{ roleLabel(detailUser.role) }}</el-tag>
+        <el-tag type="info" effect="plain">共 {{ logTotal }} 条记录</el-tag>
+      </div>
+      <el-table :data="logList" v-loading="logLoading" size="small" empty-text="暂无操作记录">
+        <el-table-column label="时间" width="160">
+          <template #default="{ row }">{{ fmtTime(row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="80">
+          <template #default="{ row }"><el-tag size="small" :type="actionTag(row.action)">{{ actionLabel(row.action) }}</el-tag></template>
+        </el-table-column>
+        <el-table-column label="内容" min-width="220">
+          <template #default="{ row }">
+            <div class="log-label">{{ row.label }}</div>
+            <div class="log-path">{{ row.path }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="来源" width="70">
+          <template #default="{ row }">{{ row.source || '--' }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="80">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.status === 'rolled_back' ? 'info' : 'success'" effect="plain">
+              {{ row.status === 'rolled_back' ? '已撤回' : '正常' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div v-if="logTotal > logPageSize" class="log-pager">
+        <el-pagination background layout="prev, pager, next" :total="logTotal" :page-size="logPageSize" v-model:current-page="logPage" @current-change="loadLogs" />
+      </div>
+    </el-drawer>
+
     <!-- 修改本人密码弹窗 -->
     <el-dialog v-model="pwdDialogVisible" title="修改密码" width="460px" destroy-on-close>
       <el-form ref="pwdFormRef" :model="pwdForm" :rules="pwdRules" label-position="top">
@@ -315,9 +407,9 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
-import { User, Lock, Key, Camera, MagicStick, View, Hide } from '@element-plus/icons-vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { User, Lock, Key, Camera, MagicStick, View, Hide, Monitor, Refresh, Delete } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { fileUrl as buildFileUrl } from '@/utils/fileUrl'
 import {
@@ -328,6 +420,7 @@ import {
   getUserList
 } from '@/api/user'
 import { getAIConfig, updateAIConfig, testAIConfig } from '@/api/ai'
+import { getOnlineUsers, getOperationLogs, getRollbackPreview, doRollback } from '@/api/admin'
 
 const userStore = useUserStore()
 
@@ -544,10 +637,127 @@ async function changePassword() {
   }
 }
 
+// ===== 设备与操作监控（仅课程组长） =====
+const onlineUsers = ref([])
+const onlineLoading = ref(false)
+const rollingBack = ref(false)
+let pollTimer = null
+const monitorInitialized = ref(false)
+
+const detailVisible = ref(false)
+const detailUser = ref(null)
+const logList = ref([])
+const logTotal = ref(0)
+const logPage = ref(1)
+const logPageSize = 20
+const logLoading = ref(false)
+
+function roleLabel(r) {
+  return { leader: '课程组长', teacher: '教师', student: '学生', staff: '管理员' }[r] || r || '--'
+}
+function actionTag(a) {
+  return { create: 'success', update: 'warning', delete: 'danger', login: 'primary', logout: 'info', rollback: 'info' }[a] || 'info'
+}
+function actionLabel(a) {
+  return { create: '新增', update: '修改', delete: '删除', login: '登录', logout: '退出', rollback: '撤回' }[a] || a
+}
+function fmtTime(t) {
+  if (!t) return '--'
+  const d = new Date(t)
+  if (isNaN(d.getTime())) return '--'
+  const p = n => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+async function loadOnline() {
+  onlineLoading.value = true
+  try {
+    const list = (await getOnlineUsers()) || []
+    const prev = new Set(onlineUsers.value.map(u => u.id))
+    onlineUsers.value = list
+    // 新上线提示（首次加载不提示，避免刷屏）
+    if (monitorInitialized.value) {
+      list
+        .filter(u => !prev.has(u.id) && u.id !== userStore.user?.id)
+        .forEach(u => {
+          ElMessage({
+            type: 'success',
+            message: `新上线：${u.name}（${roleLabel(u.role)}）· ${u.last_source || 'Web'}`
+          })
+        })
+    }
+    monitorInitialized.value = true
+  } catch (e) {
+    // 静默失败
+  } finally {
+    onlineLoading.value = false
+  }
+}
+
+async function openDetail(user) {
+  detailUser.value = user
+  logPage.value = 1
+  logList.value = []
+  detailVisible.value = true
+  await loadLogs()
+}
+
+async function loadLogs() {
+  if (!detailUser.value) return
+  logLoading.value = true
+  try {
+    const res = (await getOperationLogs({ user_id: detailUser.value.id, page: logPage.value, page_size: logPageSize })) || {}
+    logList.value = res.list || []
+    logTotal.value = res.total || 0
+  } finally {
+    logLoading.value = false
+  }
+}
+
+async function handleRollback(user) {
+  const prev = await getRollbackPreview(user.id).catch(() => null)
+  const parts = []
+  if (prev) {
+    if (prev.paper_count) parts.push(`试卷 ${prev.paper_count} 份`)
+    if (prev.resource_count) parts.push(`课程资源 ${prev.resource_count} 个`)
+    if (prev.chat_count) parts.push(`答疑对话 ${prev.chat_count} 条`)
+  }
+  const msg =
+    `确定撤回【${user.name}】的所有新建操作吗？\n\n` +
+    `将删除该用户创建的：${parts.length ? parts.join('、') : '（暂无可撤回的新建数据）'}\n\n` +
+    `此操作不可恢复，确定执行？`
+  try {
+    await ElMessageBox.confirm(msg, '一键撤回确认', {
+      type: 'warning',
+      confirmButtonText: '确认撤回',
+      cancelButtonText: '取消'
+    })
+  } catch {
+    return
+  }
+  rollingBack.value = true
+  try {
+    const sum = (await doRollback(user.id)) || {}
+    ElMessage.success(`撤回完成：删除试卷 ${sum.papers || 0} 份、资源 ${sum.resources || 0} 个、对话 ${sum.chats || 0} 条`)
+    loadOnline()
+    if (detailVisible.value) loadLogs()
+  } finally {
+    rollingBack.value = false
+  }
+}
+
 onMounted(() => {
   loadAIConfig()
   loadStudents()
   loadTeachers()
+  if (userStore.isLeader) {
+    loadOnline()
+    pollTimer = setInterval(loadOnline, 15000)
+  }
+})
+
+onUnmounted(() => {
+  if (pollTimer) clearInterval(pollTimer)
 })
 </script>
 
@@ -968,5 +1178,77 @@ onMounted(() => {
 
 .pwd-tip {
   margin-top: 16px;
+}
+
+/* 设备与操作监控 */
+.monitor-card .card-title {
+  flex-wrap: wrap;
+}
+
+.online-badge {
+  margin-left: 10px;
+}
+
+.monitor-head-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.monitor-tip {
+  font-size: 11px;
+  color: #9aabbb;
+}
+
+.mon-user {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mon-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #24364b;
+}
+
+.mon-sub {
+  font-size: 11px;
+  color: #909399;
+  margin-top: 2px;
+}
+
+.mon-ip {
+  font-family: Consolas, Monaco, monospace;
+  font-size: 12px;
+  color: #7c93a9;
+}
+
+.log-meta {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.log-label {
+  font-size: 13px;
+  color: #303133;
+  font-weight: 500;
+}
+
+.log-path {
+  font-size: 11px;
+  color: #9aabbb;
+  margin-top: 2px;
+  font-family: Consolas, Monaco, monospace;
+  word-break: break-all;
+}
+
+.log-pager {
+  margin-top: 14px;
+  display: flex;
+  justify-content: center;
 }
 </style>

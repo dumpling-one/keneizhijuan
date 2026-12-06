@@ -5,14 +5,23 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const { runMigrations } = require('./utils/migrate');
+const { trackActivity, auditLog } = require('./middleware/audit');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// 启动时自动建表/补字段（幂等）
+runMigrations().catch(err => console.error('迁移失败:', err.message));
 
 // 中间件
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true }));
+
+// 操作审计：记录所有写操作 + 更新最后活跃时间（覆盖全部前端客户端）
+app.use('/api', trackActivity);
+app.use('/api', auditLog);
 
 // 静态文件（上传资源预览）
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
@@ -34,6 +43,7 @@ app.use('/api/badge', require('./routes/badge').router);
 app.use('/api/review', require('./routes/review')); // 学生作答审阅（教师/leader）
 app.use('/api/wrong', require('./routes/wrong')); // 学生错题整理
 app.use('/api', require('./routes/stats')); // 学情、权限、答疑
+app.use('/api/admin', require('./routes/admin')); // 设备与操作监控（仅 leader）
 
 // 错误处理中间件
 app.use((err, req, res, next) => {
