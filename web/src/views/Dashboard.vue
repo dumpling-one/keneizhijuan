@@ -61,11 +61,11 @@
         <div class="trend-tiles">
           <div class="trend-tile">
             <span class="tile-label">近 7 天累计提交</span>
-            <span class="tile-value">{{ trendSummary.total }}<em>次</em></span>
+            <span class="tile-value">{{ Math.round(animTotal) }}<em>次</em></span>
           </div>
           <div class="trend-tile accent">
             <span class="tile-label">平均得分率</span>
-            <span class="tile-value">{{ trendSummary.avgRate }}<em>%</em></span>
+            <span class="tile-value">{{ animAvg.toFixed(1) }}<em>%</em></span>
           </div>
           <div class="trend-tile">
             <span class="tile-label">提交高峰</span>
@@ -73,7 +73,7 @@
           </div>
         </div>
 
-        <svg class="trend-svg" viewBox="0 0 920 280" role="img" aria-label="近 7 天作答趋势">
+        <svg :key="renderKey" class="trend-svg" viewBox="0 0 920 280" role="img" aria-label="近 7 天作答趋势">
           <defs>
             <linearGradient id="trendBarGrad" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stop-color="#a9c9ea" />
@@ -107,6 +107,7 @@
             :x="barX(i)" :y="barY(t.submissions)"
             :width="barWidth" :height="barH(t.submissions)"
             rx="7" class="bar"
+            :style="{ '--i': i }"
           >
             <title>{{ t.label }} · 提交 {{ t.submissions }} 次</title>
           </rect>
@@ -116,12 +117,23 @@
             v-show="Number(t.submissions) > 0"
             :x="centerX(i)" :y="barY(t.submissions) - 9"
             class="bar-value"
+            :style="{ animationDelay: 320 + i * 70 + 'ms' }"
           >{{ t.submissions }}</text>
 
           <path :d="areaPath" class="trend-area" />
-          <path :d="linePath" class="trend-line" />
+          <path :d="linePath" class="trend-line" pathLength="1" />
 
-          <g v-for="(t, i) in trend" :key="'d' + t.date">
+          <g
+            v-for="(t, i) in trend"
+            :key="'d' + t.date"
+            class="dot-group"
+            :style="{ '--i': i }"
+          >
+            <circle
+              v-if="i === trendPeakIndex"
+              :cx="centerX(i)" :cy="scoreY(t.avg_rate)"
+              r="9" class="dot-pulse"
+            />
             <circle :cx="centerX(i)" :cy="scoreY(t.avg_rate)" r="9" class="dot-halo" />
             <circle :cx="centerX(i)" :cy="scoreY(t.avg_rate)" r="4.2" class="trend-dot">
               <title>{{ t.label }} · 平均得分率 {{ t.avg_rate }}%</title>
@@ -326,7 +338,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -448,6 +460,51 @@ const trendSummary = computed(() => {
     peakCount
   }
 })
+
+// 提交高峰所在的柱，用呼吸光圈强调
+const trendPeakIndex = computed(() => {
+  let idx = 0
+  let max = -1
+  trend.value.forEach((t, i) => {
+    const n = Number(t.submissions) || 0
+    if (n > max) {
+      max = n
+      idx = i
+    }
+  })
+  return max > 0 ? idx : -1
+})
+
+// 概览数值滚动：切换筛选或刷新时重新播放
+const animTotal = ref(0)
+const animAvg = ref(0)
+const renderKey = ref(0)
+let animToken = 0
+
+function animateValue(target, to, token) {
+  const from = Number(target.value) || 0
+  const start = performance.now()
+  const duration = 650
+  const tick = now => {
+    if (token !== animToken) return
+    const p = Math.min(1, (now - start) / duration)
+    const eased = 1 - Math.pow(1 - p, 3)
+    target.value = Math.round((from + (to - from) * eased) * 10) / 10
+    if (p < 1) requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+}
+
+watch(
+  trendSummary,
+  s => {
+    renderKey.value += 1
+    animToken += 1
+    animateValue(animTotal, s.total, animToken)
+    animateValue(animAvg, s.avgRate, animToken)
+  },
+  { immediate: true }
+)
 
 function weekOf(date) {
   if (!date) return ''
@@ -1202,6 +1259,21 @@ onMounted(() => {
 .bar {
   fill: url(#trendBarGrad);
   transition: fill 0.18s ease;
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: bar-grow 0.75s cubic-bezier(0.22, 0.9, 0.3, 1) both;
+  animation-delay: calc(var(--i, 0) * 65ms);
+}
+
+@keyframes bar-grow {
+  from {
+    transform: scaleY(0.02);
+    opacity: 0.25;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
 }
 
 .bar:hover {
@@ -1210,6 +1282,14 @@ onMounted(() => {
 
 .trend-area {
   fill: url(#trendAreaGrad);
+  opacity: 0;
+  animation: area-in 0.8s ease 0.85s forwards;
+}
+
+@keyframes area-in {
+  to {
+    opacity: 1;
+  }
 }
 
 .trend-line {
@@ -1218,6 +1298,49 @@ onMounted(() => {
   stroke-width: 2.6;
   stroke-linejoin: round;
   stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: draw-line 1.05s cubic-bezier(0.4, 0, 0.2, 1) 0.15s forwards;
+}
+
+@keyframes draw-line {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.bar-value {
+  opacity: 0;
+  animation: value-in 0.45s ease both;
+}
+
+@keyframes value-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.dot-group {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: dot-pop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation-delay: calc(0.55s + var(--i, 0) * 70ms);
+}
+
+@keyframes dot-pop {
+  from {
+    transform: scale(0);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
 }
 
 .dot-halo {
@@ -1228,6 +1351,79 @@ onMounted(() => {
   fill: #fff;
   stroke: var(--brand-accent);
   stroke-width: 2.4;
+  transition: stroke-width 0.18s ease, fill 0.18s ease;
+}
+
+.dot-group:hover .trend-dot {
+  stroke-width: 3.4;
+}
+
+/* 提交高峰处的呼吸光圈 */
+.dot-pulse {
+  fill: none;
+  stroke: rgba(29, 91, 160, 0.45);
+  stroke-width: 2;
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: dot-pulse 2.2s ease-out 1.6s infinite;
+}
+
+@keyframes dot-pulse {
+  0% {
+    transform: scale(0.7);
+    opacity: 0.7;
+  }
+  70% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.4);
+    opacity: 0;
+  }
+}
+
+.trend-card {
+  animation: card-in 0.5s ease both;
+}
+
+@keyframes card-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 尊重系统「减少动态效果」偏好 */
+@media (prefers-reduced-motion: reduce) {
+  .trend-card,
+  .bar,
+  .bar-value,
+  .trend-area,
+  .dot-group,
+  .dot-pulse {
+    animation: none !important;
+  }
+
+  .trend-line {
+    animation: none !important;
+    stroke-dasharray: none;
+    stroke-dashoffset: 0;
+  }
+
+  .trend-area,
+  .bar-value {
+    opacity: 1;
+  }
+
+  .dot-pulse {
+    display: none;
+  }
 }
 
 .trend-empty {
