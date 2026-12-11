@@ -49,6 +49,7 @@
           <div class="trend-legend">
             <span class="lg-item"><i class="lg-swatch lg-bar"></i>提交次数</span>
             <span class="lg-item"><i class="lg-swatch lg-line"></i>平均得分率</span>
+            <span class="lg-item"><i class="lg-swatch lg-pass"></i>60% 达标线</span>
           </div>
         </div>
       </template>
@@ -76,8 +77,8 @@
         <svg :key="renderKey" class="trend-svg" viewBox="0 0 920 280" role="img" aria-label="近 7 天作答趋势">
           <defs>
             <linearGradient id="trendBarGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#a9c9ea" />
-              <stop offset="100%" stop-color="#e2edf9" />
+              <stop offset="0%" stop-color="#7fa9d9" />
+              <stop offset="100%" stop-color="#d6e6f7" />
             </linearGradient>
             <linearGradient id="trendAreaGrad" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stop-color="rgba(29, 91, 160, 0.22)" />
@@ -99,6 +100,16 @@
               :x="PLOT.left - 10" :y="scoreY(g) + 4"
               class="axis-y"
             >{{ g }}%</text>
+            <!-- 60% 达标线：与终结考试解锁规则保持一致 -->
+            <line
+              :x1="PLOT.left" :x2="CHART_W - PLOT.right"
+              :y1="scoreY(60)" :y2="scoreY(60)"
+              class="pass-line"
+            />
+            <text
+              :x="CHART_W - PLOT.right" :y="scoreY(60) - 7"
+              class="pass-label"
+            >60% 达标线</text>
           </g>
 
           <rect
@@ -1128,7 +1139,22 @@ onMounted(() => {
 }
 
 .lg-bar {
-  background: linear-gradient(180deg, #a9c9ea, #e2edf9);
+  background: linear-gradient(180deg, #7fa9d9, #d6e6f7);
+}
+
+.lg-pass {
+  position: relative;
+  background: transparent;
+}
+
+.lg-pass::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 5px;
+  width: 12px;
+  height: 0;
+  border-top: 2px dashed #e0a44a;
 }
 
 .lg-line {
@@ -1256,6 +1282,30 @@ onMounted(() => {
   text-anchor: middle;
 }
 
+.trend-svg .pass-line {
+  stroke: #e0a44a;
+  stroke-width: 1.4;
+  stroke-dasharray: 7 6;
+  opacity: 0.7;
+  animation: pass-in 0.6s ease 0.9s both;
+}
+
+.trend-svg .pass-label {
+  font-size: 10.5px;
+  fill: #c8871f;
+  text-anchor: end;
+  animation: pass-in 0.6s ease 0.9s both;
+}
+
+@keyframes pass-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .bar {
   fill: url(#trendBarGrad);
   transition: fill 0.18s ease;
@@ -1277,7 +1327,7 @@ onMounted(() => {
 }
 
 .bar:hover {
-  fill: #9dc2e8;
+  fill: #6f9dcf;
 }
 
 .trend-area {
