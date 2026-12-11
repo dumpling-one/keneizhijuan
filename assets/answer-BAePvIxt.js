@@ -1,0 +1,1 @@
+import{ak as e}from"./index-DsV8d8rp.js";function s(r){return e({url:"/answer/submit",method:"post",data:r,timeout:18e4})}function o(r){return e({url:"/answer/records",method:"get",params:r})}export{o as g,s};
