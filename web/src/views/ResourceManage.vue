@@ -1,22 +1,11 @@
 <template>
   <div class="resource-manage">
     <!-- 顶部横幅 -->
-    <div class="page-hero">
-      <div class="hero-main">
-        <h2>资源管理</h2>
-        <p>上传课程 PPT / 讲义 / 习题，AI 自动解析并沉淀为课程知识资产</p>
-      </div>
-      <div class="hero-pills">
-        <div class="hero-pill">
-          <span class="pill-num">{{ stats.total }}</span>
-          <span class="pill-label">资料总数</span>
-        </div>
-        <div class="hero-pill">
-          <span class="pill-num">{{ parseRate }}%</span>
-          <span class="pill-label">解析完成率</span>
-        </div>
-      </div>
-    </div>
+    <PageHeader
+      title="资源管理"
+      desc="上传课程 PPT / 讲义 / 习题，AI 自动解析并沉淀为课程知识资产"
+      :stats="[{ value: stats.total, label: '资料总数' }, { value: parseRate + '%', label: '解析完成率' }]"
+    />
 
     <!-- 指标卡 -->
     <div class="stat-grid">
@@ -242,6 +231,7 @@ import { Refresh, UploadFilled, Document, Files, Monitor, EditPen } from '@eleme
 import { getCourseList } from '@/api/course'
 import { getResourceList, uploadResource, toggleResource, deleteResource, updateResourceCategory, reparseResource } from '@/api/resource'
 import { formatDateTime } from '@/utils/datetime'
+import PageHeader from '@/components/PageHeader.vue'
 
 const courses = ref([])
 const bigCategory = ref('')

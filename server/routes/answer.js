@@ -72,7 +72,10 @@ router.post('/submit', auth, async (req, res) => {
     // 🔴 调用豆包试卷批阅智能体
     const gradeResult = await gradePaper(paperForGrade, answers, null);
 
-    const isPass = gradeResult.total_score >= 60 ? 1 : 0;
+    // 达标线按试卷总分折算（得分率 60%），避免非 100 分试卷永远无法达标
+    const paperTotalScore = questions.reduce((sum, q) => sum + (Number(q.score) || 0), 0);
+    const passLine = paperTotalScore > 0 ? paperTotalScore * 0.6 : 60;
+    const isPass = gradeResult.total_score >= passLine ? 1 : 0;
 
     // 若该生存在被打回（student_answers 为空）的记录，则覆盖更新；否则插入新记录
     const redoTarget = !isPractice
@@ -171,7 +174,7 @@ router.post('/submit', auth, async (req, res) => {
       next_paper: nextPaper,
       compare_report: gradeResult.compare_report || null,
       new_badges: newBadges
-    }, isPass ? '恭喜你，终结性考试已解锁！' : '本次未达到 60 分，暂未解锁终结性考试，请继续完成 AI 定向补练');
+    }, isPass ? '恭喜你，终结性考试已解锁！' : '本次得分率未达到 60%，暂未解锁终结性考试，请继续完成 AI 定向补练');
   } catch (err) {
     console.error(err);
     fail(res, '提交失败');

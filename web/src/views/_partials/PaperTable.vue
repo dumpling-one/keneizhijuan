@@ -1,5 +1,6 @@
 <template>
-  <el-table :data="papers" border stripe v-loading="loading" style="border-radius: 8px; overflow: hidden">
+  <TableSkeleton v-if="loading && !papers.length" :rows="6" :columns="7" />
+  <el-table v-else :data="papers" border stripe v-loading="loading" style="border-radius: 8px; overflow: hidden">
     <el-table-column label="序号" type="index" width="70" align="center" />
     <el-table-column prop="title" label="试卷标题" min-width="220" align="center" show-overflow-tooltip />
     <el-table-column label="试卷类型" width="130" align="center">
@@ -54,6 +55,14 @@
         </el-popconfirm>
       </template>
     </el-table-column>
+
+    <template #empty>
+      <EmptyState
+        icon="Document"
+        title="还没有试卷"
+        desc="选择课程后创建第一份试卷，或上传已有试卷让 AI 帮你解析成题库"
+      />
+    </template>
   </el-table>
 
   <!-- 发布时间选择弹窗 -->
@@ -208,6 +217,8 @@ import { ref, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getPaperDetail, publishPaper, unpublishPaper, deletePaper, updatePaperSchedule } from '@/api/paper'
 import { fileUrl as buildFileUrl } from '@/utils/fileUrl'
+import TableSkeleton from '@/components/TableSkeleton.vue'
+import EmptyState from '@/components/EmptyState.vue'
 
 const props = defineProps({ papers: { type: Array, default: () => [] }, loading: Boolean })
 const emit = defineEmits(['reload', 'edit-questions'])

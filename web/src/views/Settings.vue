@@ -1,12 +1,10 @@
 <template>
   <div class="settings">
-    <div class="settings-hero">
-      <div>
-        <h2>系统设置</h2>
-        <p>管理个人信息、AI 服务与账号安全</p>
-      </div>
-      <div class="hero-badge">安全中心</div>
-    </div>
+    <PageHeader
+      title="系统设置"
+      desc="管理个人信息、AI 服务与账号安全"
+      badge="安全中心"
+    />
 
     <el-row :gutter="18" class="top-row">
       <!-- 个人信息 -->
@@ -170,7 +168,7 @@
               <el-icon><Monitor /></el-icon>设备与操作监控
               <el-badge :value="onlineUsers.length" class="online-badge" type="success" />
               <div class="monitor-head-right">
-                <span class="monitor-tip">自动覆盖 Web / App / 共享前端</span>
+                <span class="monitor-tip">自动识别各前端来源 · 日志仅保留 48 小时</span>
                 <el-button :icon="Refresh" circle size="small" :loading="onlineLoading" @click="loadOnline" title="刷新" />
               </div>
             </div>
@@ -193,8 +191,11 @@
                 </div>
               </template>
             </el-table-column>
-            <el-table-column label="来源" width="90">
-              <template #default="{ row }"><el-tag size="small" effect="plain">{{ row.last_source || 'Web' }}</el-tag></template>
+            <el-table-column label="来源系统" width="170">
+              <template #default="{ row }">
+                <el-tag size="small" effect="plain">{{ row.last_source || 'Web' }}</el-tag>
+                <div class="mon-sub" style="margin-top: 4px">{{ row.last_client || '--' }}</div>
+              </template>
             </el-table-column>
             <el-table-column label="最后活跃" width="160">
               <template #default="{ row }">{{ fmtTime(row.last_active_at) }}</template>
@@ -369,8 +370,11 @@
             <div class="log-path">{{ row.path }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="来源" width="70">
-          <template #default="{ row }">{{ row.source || '--' }}</template>
+        <el-table-column label="来源系统" width="160">
+          <template #default="{ row }">
+            <div>{{ row.client || '--' }}</div>
+            <div class="log-path">{{ row.source || '--' }}</div>
+          </template>
         </el-table-column>
         <el-table-column label="状态" width="80">
           <template #default="{ row }">
@@ -421,6 +425,7 @@ import {
 } from '@/api/user'
 import { getAIConfig, updateAIConfig, testAIConfig } from '@/api/ai'
 import { getOnlineUsers, getOperationLogs, getRollbackPreview, doRollback } from '@/api/admin'
+import PageHeader from '@/components/PageHeader.vue'
 
 const userStore = useUserStore()
 

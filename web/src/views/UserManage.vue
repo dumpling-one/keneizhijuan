@@ -1,22 +1,11 @@
 <template>
   <div class="user-manage">
     <!-- 顶部横幅 -->
-    <div class="page-hero">
-      <div class="hero-main">
-        <h2>用户管理</h2>
-        <p>统一维护教师与学生账号，支持批量导入、班级筛选与账号安全重置</p>
-      </div>
-      <div class="hero-pills">
-        <div class="hero-pill">
-          <span class="pill-num">{{ teacherTotal + studentTotal }}</span>
-          <span class="pill-label">账号总数</span>
-        </div>
-        <div class="hero-pill">
-          <span class="pill-num">{{ classCount }}</span>
-          <span class="pill-label">覆盖班级</span>
-        </div>
-      </div>
-    </div>
+    <PageHeader
+      title="用户管理"
+      desc="统一维护教师与学生账号，支持批量导入、班级筛选与账号安全重置"
+      :stats="[{ value: teacherTotal + studentTotal, label: '账号总数' }, { value: classCount, label: '覆盖班级' }]"
+    />
 
     <!-- 指标卡 -->
     <div class="stat-grid" v-loading="statsLoading">
@@ -92,6 +81,7 @@ import { useRoute } from 'vue-router'
 import { User, UserFilled, School, Warning } from '@element-plus/icons-vue'
 import { getUserList, getStudentClasses } from '@/api/user'
 import UserTable from './_partials/UserTable.vue'
+import PageHeader from '@/components/PageHeader.vue'
 
 const route = useRoute()
 const activeTab = ref(route.query.tab === 'student' ? 'student' : 'teacher')

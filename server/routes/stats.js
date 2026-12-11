@@ -148,6 +148,37 @@ router.get('/stats/dashboard', auth, async (req, res) => {
 });
 
 /**
+ * GET /api/stats/trend?days=7
+ * 近 N 天作答趋势：提交次数 + 平均得分率（按权限范围）
+ */
+router.get('/stats/trend', auth, async (req, res) => {
+  try {
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 7, 1), 30);
+    const scope = buildScope(req.user);
+    const [rows] = await pool.query(`
+      SELECT to_char(d.day, 'MM-DD') AS label,
+             to_char(d.day, 'YYYY-MM-DD') AS date,
+             COUNT(spr.id)::int AS submissions,
+             COALESCE(ROUND(AVG(
+               CASE WHEN qs.total > 0 THEN spr.score / qs.total * 100 END
+             ), 1), 0) AS avg_rate
+      FROM generate_series(CURRENT_DATE - (?::int - 1), CURRENT_DATE, interval '1 day') AS d(day)
+      LEFT JOIN student_paper_record spr ON spr.submit_time::date = d.day::date
+      LEFT JOIN paper p ON p.id = spr.paper_id
+      LEFT JOIN (SELECT paper_id, SUM(score) AS total FROM question GROUP BY paper_id) qs
+        ON qs.paper_id = p.id
+      LEFT JOIN course c ON c.id = p.course_id${scope.clause}
+      GROUP BY d.day
+      ORDER BY d.day
+    `, [days, ...scope.params]);
+    success(res, rows);
+  } catch (err) {
+    console.error(err);
+    fail(res, '查询失败');
+  }
+});
+
+/**
  * GET /api/stats/insight?type=fail|unlock
  * 首页统计卡片下钻名单（leader）
  * 支持 course_id / teacher_id / semester / class_name 过滤

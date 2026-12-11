@@ -1,5 +1,7 @@
 <template>
   <div class="class-overview">
+    <PageHeader title="班级概览" desc="查看班级学生的成绩分布与学习进度" />
+
     <el-card shadow="never" class="main-card">
       <!-- 筛选 -->
       <div class="filter-bar">
@@ -183,6 +185,7 @@ import { User, TrendCharts, Medal, Unlock } from '@element-plus/icons-vue'
 import { getCourseList } from '@/api/course'
 import { getClassStats } from '@/api/stats'
 import { getStudentClasses } from '@/api/user'
+import PageHeader from '@/components/PageHeader.vue'
 
 const courses = ref([])
 const bigCategory = ref('')

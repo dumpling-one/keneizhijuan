@@ -5,6 +5,11 @@ export function getDashboard() {
   return request({ url: '/stats/dashboard', method: 'get' })
 }
 
+// 近 N 天作答趋势
+export function getTrend(params) {
+  return request({ url: '/stats/trend', method: 'get', params })
+}
+
 // 班级学情
 export function getClassStats(params) {
   return request({ url: '/stats/class', method: 'get', params })

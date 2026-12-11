@@ -1,35 +1,36 @@
 <template>
   <div class="knowledge-page">
-    <div class="page-head">
-      <div class="head-title">
-        <h2>知识点管理</h2>
-        <p>按课程资料自动分层，解析可编辑、AI 重新生成，并支持重点标记同步到学生端</p>
-      </div>
-      <div class="head-actions">
-        <el-select
-          v-model="courseId"
-          filterable
-          placeholder="选择课程"
-          class="course-select"
-          :loading="loadingCourses"
-          @change="handleCourseChange"
-        >
-          <el-option
-            v-for="c in courses"
-            :key="c.id"
-            :label="courseLabel(c)"
-            :value="c.id"
-          />
-        </el-select>
-        <el-button
-          type="primary"
-          :icon="MagicStick"
-          :disabled="!courseId"
-          @click="openGenerateDialog"
-        >AI 生成结构</el-button>
-        <el-button :icon="Plus" :disabled="!courseId" @click="openAddDialog(null)">新增根节点</el-button>
-      </div>
-    </div>
+    <PageHeader
+      title="知识点管理"
+      desc="按课程资料自动分层，解析可编辑、AI 重新生成，并支持重点标记同步到学生端"
+    >
+      <template #actions>
+        <div class="head-actions">
+          <el-select
+            v-model="courseId"
+            filterable
+            placeholder="选择课程"
+            class="course-select"
+            :loading="loadingCourses"
+            @change="handleCourseChange"
+          >
+            <el-option
+              v-for="c in courses"
+              :key="c.id"
+              :label="courseLabel(c)"
+              :value="c.id"
+            />
+          </el-select>
+          <el-button
+            type="primary"
+            :icon="MagicStick"
+            :disabled="!courseId"
+            @click="openGenerateDialog"
+          >AI 生成结构</el-button>
+          <el-button :icon="Plus" :disabled="!courseId" @click="openAddDialog(null)">新增根节点</el-button>
+        </div>
+      </template>
+    </PageHeader>
 
     <template v-if="courseId">
       <div class="stat-strip">
@@ -296,6 +297,7 @@ import {
   deleteKnowledge, generateKnowledgeExplanation
 } from '@/api/knowledge'
 import { formatDateTime } from '@/utils/datetime'
+import PageHeader from '@/components/PageHeader.vue'
 
 const courses = ref([])
 const courseId = ref(null)

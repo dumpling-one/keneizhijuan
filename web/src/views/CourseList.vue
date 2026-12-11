@@ -1,5 +1,10 @@
 <template>
   <div class="course-list">
+    <PageHeader
+      title="课程管理"
+      desc="按课程大类与学期维护课程，绑定授课教师与班级"
+    />
+
     <!-- 工具栏 -->
     <el-card shadow="never" class="toolbar-card">
       <div class="toolbar">
@@ -24,8 +29,16 @@
     </el-card>
 
     <!-- 课程网格 -->
-    <div v-loading="loading">
-      <el-row :gutter="16">
+    <div v-loading="loading && list.length > 0">
+      <el-row v-if="loading && !list.length" :gutter="16" class="course-skeleton">
+        <el-col v-for="i in 3" :key="i" :xs="24" :sm="12" :lg="8" class="course-col">
+          <el-card shadow="never" class="course-card">
+            <el-skeleton :rows="4" animated />
+          </el-card>
+        </el-col>
+      </el-row>
+
+      <el-row v-else :gutter="16">
         <el-col
           v-for="course in filteredList"
           :key="course.id"
@@ -74,7 +87,12 @@
         </el-col>
       </el-row>
 
-      <el-empty v-if="!loading && !filteredList.length" description="暂无课程" />
+      <EmptyState
+        v-if="!loading && !filteredList.length"
+        icon="Collection"
+        title="暂无课程"
+        desc="创建第一门课程，或调整上方搜索与学期筛选条件"
+      />
     </div>
 
     <!-- 新建/编辑课程 -->
@@ -363,6 +381,8 @@ import {
 } from '@/api/course'
 import { getUserList } from '@/api/user'
 import { useUserStore } from '@/stores/user'
+import PageHeader from '@/components/PageHeader.vue'
+import EmptyState from '@/components/EmptyState.vue'
 
 const userStore = useUserStore()
 const isLeader = computed(() => userStore.user?.role === 'leader')

@@ -6,13 +6,16 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const { runMigrations } = require('./utils/migrate');
+const { startLogRetention } = require('./utils/logRetention');
 const { trackActivity, auditLog } = require('./middleware/audit');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// 启动时自动建表/补字段（幂等）
-runMigrations().catch(err => console.error('迁移失败:', err.message));
+// 启动时自动建表/补字段（幂等）；建表完成后再启动操作日志 48 小时保留策略
+runMigrations()
+  .then(() => startLogRetention())
+  .catch(err => console.error('迁移失败:', err.message));
 
 // 中间件
 app.use(cors());

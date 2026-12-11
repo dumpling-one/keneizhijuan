@@ -207,7 +207,9 @@ router.put('/record/:id/question-score', async (req, res) => {
     details[idx].comment = details[idx].comment ? `${details[idx].comment}；${mark}` : mark;
 
     const total = Math.round(details.reduce((sum, d) => sum + (Number(d.score) || 0), 0) * 100) / 100;
-    const isPass = total >= 60 ? 1 : 0;
+    // 与提交批阅保持一致：按试卷总分 60% 作为达标线
+    const paperTotal = questions.reduce((sum, q) => sum + (Number(q.score) || 0), 0);
+    const isPass = total >= (paperTotal > 0 ? paperTotal * 0.6 : 60) ? 1 : 0;
     feedback.score_details = details;
     feedback.manual_adjusted = true;
 

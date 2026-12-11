@@ -38,6 +38,112 @@
       </el-col>
     </el-row>
 
+    <!-- 近 7 天作答趋势 -->
+    <el-card shadow="never" class="trend-card">
+      <template #header>
+        <div class="trend-head">
+          <div class="trend-title">
+            <div class="trend-title-main">近 7 天作答趋势</div>
+            <div class="trend-sub">每日提交次数与平均得分率，掌握班级练习节奏</div>
+          </div>
+          <div class="trend-legend">
+            <span class="lg-item"><i class="lg-swatch lg-bar"></i>提交次数</span>
+            <span class="lg-item"><i class="lg-swatch lg-line"></i>平均得分率</span>
+          </div>
+        </div>
+      </template>
+
+      <div v-if="!trend.length" class="trend-empty">
+        <div class="empty-title">暂无作答数据</div>
+        <div class="empty-desc">学生在完成练习或考试后，这里会展示近 7 天的提交趋势</div>
+      </div>
+      <template v-else>
+        <div class="trend-tiles">
+          <div class="trend-tile">
+            <span class="tile-label">近 7 天累计提交</span>
+            <span class="tile-value">{{ trendSummary.total }}<em>次</em></span>
+          </div>
+          <div class="trend-tile accent">
+            <span class="tile-label">平均得分率</span>
+            <span class="tile-value">{{ trendSummary.avgRate }}<em>%</em></span>
+          </div>
+          <div class="trend-tile">
+            <span class="tile-label">提交高峰</span>
+            <span class="tile-value">{{ trendSummary.peakLabel }}<em>{{ trendSummary.peakCount }} 次</em></span>
+          </div>
+        </div>
+
+        <svg class="trend-svg" viewBox="0 0 920 280" role="img" aria-label="近 7 天作答趋势">
+          <defs>
+            <linearGradient id="trendBarGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#a9c9ea" />
+              <stop offset="100%" stop-color="#e2edf9" />
+            </linearGradient>
+            <linearGradient id="trendAreaGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="rgba(29, 91, 160, 0.22)" />
+              <stop offset="100%" stop-color="rgba(29, 91, 160, 0)" />
+            </linearGradient>
+          </defs>
+
+          <g>
+            <line
+              v-for="g in [0, 25, 50, 75, 100]"
+              :key="'g' + g"
+              :x1="PLOT.left" :x2="CHART_W - PLOT.right"
+              :y1="scoreY(g)" :y2="scoreY(g)"
+              class="grid"
+            />
+            <text
+              v-for="g in [0, 50, 100]"
+              :key="'gy' + g"
+              :x="PLOT.left - 10" :y="scoreY(g) + 4"
+              class="axis-y"
+            >{{ g }}%</text>
+          </g>
+
+          <rect
+            v-for="(t, i) in trend"
+            :key="'b' + t.date"
+            :x="barX(i)" :y="barY(t.submissions)"
+            :width="barWidth" :height="barH(t.submissions)"
+            rx="7" class="bar"
+          >
+            <title>{{ t.label }} · 提交 {{ t.submissions }} 次</title>
+          </rect>
+          <text
+            v-for="(t, i) in trend"
+            :key="'bv' + t.date"
+            v-show="Number(t.submissions) > 0"
+            :x="centerX(i)" :y="barY(t.submissions) - 9"
+            class="bar-value"
+          >{{ t.submissions }}</text>
+
+          <path :d="areaPath" class="trend-area" />
+          <path :d="linePath" class="trend-line" />
+
+          <g v-for="(t, i) in trend" :key="'d' + t.date">
+            <circle :cx="centerX(i)" :cy="scoreY(t.avg_rate)" r="9" class="dot-halo" />
+            <circle :cx="centerX(i)" :cy="scoreY(t.avg_rate)" r="4.2" class="trend-dot">
+              <title>{{ t.label }} · 平均得分率 {{ t.avg_rate }}%</title>
+            </circle>
+          </g>
+
+          <text
+            v-for="(t, i) in trend"
+            :key="'x' + t.date"
+            :x="centerX(i)" :y="plotBottom + 22"
+            class="axis-x"
+          >{{ t.label }}</text>
+          <text
+            v-for="(t, i) in trend"
+            :key="'w' + t.date"
+            :x="centerX(i)" :y="plotBottom + 38"
+            class="axis-x-sub"
+          >{{ weekOf(t.date) }}</text>
+        </svg>
+      </template>
+    </el-card>
+
     <!-- 统计卡片下钻名单（leader） -->
     <el-dialog
       v-model="insightVisible"
@@ -226,7 +332,7 @@ import { ElMessage } from 'element-plus'
 import {
   DataAnalysis, Warning, Lock, Search, User, UserFilled, Plus, Reading
 } from '@element-plus/icons-vue'
-import { getDashboard, getInsight } from '@/api/stats'
+import { getDashboard, getInsight, getTrend } from '@/api/stats'
 import { getCourseList, createCourse } from '@/api/course'
 import { getUserList } from '@/api/user'
 import { useUserStore } from '@/stores/user'
@@ -260,6 +366,95 @@ const todayText = computed(() => {
   const week = '日一二三四五六'[d.getDay()]
   return `${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日 · 星期${week}`
 })
+
+// ===== 近 7 天作答趋势 =====
+const CHART_W = 920
+const CHART_H = 280
+const PLOT = { left: 46, right: 18, top: 26, bottom: 46 }
+const plotBottom = CHART_H - PLOT.bottom
+const plotWidth = CHART_W - PLOT.left - PLOT.right
+const plotHeight = plotBottom - PLOT.top
+
+const trend = ref([])
+const trendMax = computed(() => Math.max(1, ...trend.value.map(t => Number(t.submissions) || 0)))
+
+// 每个日期占一条等宽带，柱体居中，折线点位取带中心
+const bandWidth = computed(() => plotWidth / Math.max(trend.value.length, 1))
+const barWidth = computed(() => Math.min(44, Math.round(bandWidth.value * 0.46)))
+
+function centerX(i) {
+  return PLOT.left + bandWidth.value * (i + 0.5)
+}
+function barX(i) {
+  return centerX(i) - barWidth.value / 2
+}
+// 柱体只占绘图区 78% 高度，给顶部数值留出空间，避免和折线挤在一起
+function barH(n) {
+  return Math.round(((Number(n) || 0) / trendMax.value) * plotHeight * 0.78)
+}
+function barY(n) {
+  return plotBottom - barH(n)
+}
+function scoreY(rate) {
+  return plotBottom - (Number(rate) || 0) / 100 * plotHeight
+}
+
+// 平滑曲线：Catmull-Rom 转三次贝塞尔，比折线更柔和
+function smoothPath(pts) {
+  if (pts.length < 2) return pts.length ? `M ${pts[0].x} ${pts[0].y}` : ''
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[i - 1] || pts[i]
+    const p1 = pts[i]
+    const p2 = pts[i + 1]
+    const p3 = pts[i + 2] || p2
+    const c1x = p1.x + (p2.x - p0.x) / 6
+    const c1y = p1.y + (p2.y - p0.y) / 6
+    const c2x = p2.x - (p3.x - p1.x) / 6
+    const c2y = p2.y - (p3.y - p1.y) / 6
+    d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`
+  }
+  return d
+}
+
+const trendPoints = computed(() =>
+  trend.value.map((t, i) => ({ x: centerX(i), y: scoreY(t.avg_rate) }))
+)
+const linePath = computed(() => smoothPath(trendPoints.value))
+const areaPath = computed(() => {
+  const pts = trendPoints.value
+  if (!pts.length) return ''
+  const first = pts[0]
+  const last = pts[pts.length - 1]
+  return `${smoothPath(pts)} L ${last.x.toFixed(1)} ${plotBottom} L ${first.x.toFixed(1)} ${plotBottom} Z`
+})
+
+// 顶部概览：累计提交、按提交次数加权的平均得分率、提交高峰
+const trendSummary = computed(() => {
+  const total = trend.value.reduce((s, t) => s + (Number(t.submissions) || 0), 0)
+  const weighted = trend.value.reduce(
+    (s, t) => s + (Number(t.avg_rate) || 0) * (Number(t.submissions) || 0), 0
+  )
+  const avgRate = total ? Math.round(weighted / total * 10) / 10 : 0
+  let peak = trend.value[0] || null
+  trend.value.forEach(t => {
+    if ((Number(t.submissions) || 0) > (Number(peak?.submissions) || 0)) peak = t
+  })
+  const peakCount = Number(peak?.submissions) || 0
+  return {
+    total,
+    avgRate,
+    peakLabel: peakCount > 0 ? peak.label : '—',
+    peakCount
+  }
+})
+
+function weekOf(date) {
+  if (!date) return ''
+  const d = new Date(`${date}T00:00:00`)
+  if (Number.isNaN(d.getTime())) return ''
+  return '周' + '日一二三四五六'[d.getDay()]
+}
 
 const dashboardData = ref({})
 const courses = ref([])
@@ -422,12 +617,14 @@ async function loadTeachers() {
 async function loadData() {
   loading.value = true
   try {
-    const [dash, list] = await Promise.all([
+    const [dash, list, trendData] = await Promise.all([
       getDashboard().catch(() => ({})),
-      getCourseList().catch(() => [])
+      getCourseList().catch(() => []),
+      getTrend({ days: 7 }).catch(() => [])
     ])
     dashboardData.value = dash || {}
     courses.value = Array.isArray(list) ? list : (list?.list || [])
+    trend.value = Array.isArray(trendData) ? trendData : []
     // 学期默认全选（仅首次加载时）
     if (!selectedSemesters.value.length) {
       selectedSemesters.value = semesters.value.slice()
@@ -813,5 +1010,256 @@ onMounted(() => {
 .fail-score {
   font-weight: 700;
   color: #f56c6c;
+}
+
+/* 近 7 天作答趋势 */
+.trend-card {
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.trend-card :deep(.el-card__header) {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line-soft);
+  background: linear-gradient(180deg, #fbfdff, #ffffff);
+}
+
+.trend-card :deep(.el-card__body) {
+  padding: 16px 20px 20px;
+}
+
+.trend-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.trend-title-main {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink-900);
+  letter-spacing: 0.2px;
+}
+
+.trend-sub {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--ink-400);
+}
+
+.trend-legend {
+  display: flex;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--ink-500);
+}
+
+.lg-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lg-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+}
+
+.lg-bar {
+  background: linear-gradient(180deg, #a9c9ea, #e2edf9);
+}
+
+.lg-line {
+  position: relative;
+  background: transparent;
+}
+
+.lg-line::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 5px;
+  width: 12px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: var(--brand-accent);
+}
+
+.lg-line::after {
+  content: '';
+  position: absolute;
+  left: 3.5px;
+  top: 1.5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--brand-accent);
+  box-sizing: border-box;
+}
+
+/* 顶部概览小卡 */
+.trend-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.trend-tile {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line-soft);
+  background: linear-gradient(180deg, #fafcfe, #ffffff);
+}
+
+.trend-tile.accent {
+  border-color: #cfe0f2;
+  background: linear-gradient(135deg, #f3f8fd, #ffffff);
+}
+
+.tile-label {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-400);
+}
+
+.tile-value {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink-900);
+  line-height: 1.1;
+}
+
+.trend-tile.accent .tile-value {
+  color: var(--brand-accent);
+}
+
+.tile-value em {
+  font-size: 12px;
+  font-weight: 500;
+  font-style: normal;
+  color: var(--ink-400);
+}
+
+.trend-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 4px;
+  overflow: visible;
+}
+
+.trend-svg .grid {
+  stroke: var(--line-soft);
+  stroke-width: 1;
+  stroke-dasharray: 4 6;
+}
+
+.trend-svg .axis-x,
+.trend-svg .axis-y,
+.trend-svg .axis-x-sub,
+.trend-svg .bar-value {
+  font-size: 11px;
+  fill: var(--ink-400);
+}
+
+.trend-svg .axis-x {
+  font-size: 11.5px;
+  font-weight: 600;
+  fill: var(--ink-500);
+  text-anchor: middle;
+}
+
+.trend-svg .axis-y {
+  font-size: 10.5px;
+  text-anchor: end;
+  fill: #b6c2d1;
+}
+
+.trend-svg .axis-x-sub {
+  font-size: 10.5px;
+  fill: #b9c5d3;
+  text-anchor: middle;
+}
+
+.trend-svg .bar-value {
+  font-size: 11px;
+  font-weight: 600;
+  fill: #93a5b8;
+  text-anchor: middle;
+}
+
+.bar {
+  fill: url(#trendBarGrad);
+  transition: fill 0.18s ease;
+}
+
+.bar:hover {
+  fill: #9dc2e8;
+}
+
+.trend-area {
+  fill: url(#trendAreaGrad);
+}
+
+.trend-line {
+  fill: none;
+  stroke: var(--brand-accent);
+  stroke-width: 2.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.dot-halo {
+  fill: rgba(29, 91, 160, 0.1);
+}
+
+.trend-dot {
+  fill: #fff;
+  stroke: var(--brand-accent);
+  stroke-width: 2.4;
+}
+
+.trend-empty {
+  margin: 8px 0 4px;
+  padding: 40px 20px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  background: linear-gradient(180deg, #fbfcfe, #ffffff);
+  text-align: center;
+}
+
+.trend-empty .empty-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-500);
+}
+
+.trend-empty .empty-desc {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--ink-400);
+}
+
+@media (max-width: 720px) {
+  .trend-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .trend-tiles {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

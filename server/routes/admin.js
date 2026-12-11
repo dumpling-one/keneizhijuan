@@ -29,9 +29,10 @@ router.get('/activity', async (req, res) => {
     );
     for (const u of rows) {
       const [src] = await pool.query(
-        `SELECT source FROM operation_log WHERE user_id = ? ORDER BY id DESC LIMIT 1`, [u.id]
+        `SELECT source, client FROM operation_log WHERE user_id = ? ORDER BY id DESC LIMIT 1`, [u.id]
       );
       u.last_source = src[0]?.source || '';
+      u.last_client = src[0]?.client || '';
       const [cnt] = await pool.query(
         `SELECT COUNT(*)::int AS c FROM operation_log WHERE user_id = ? AND created_at::date = CURRENT_DATE`, [u.id]
       );

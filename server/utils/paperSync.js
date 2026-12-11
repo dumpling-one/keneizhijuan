@@ -14,7 +14,7 @@ async function recalcFinalUnlock(studentId, courseId) {
     `SELECT spr.id FROM student_paper_record spr
      JOIN paper p ON p.id = spr.paper_id
      WHERE spr.student_id = ? AND p.course_id = ?
-       AND p.paper_type IN ('pre_test', 'practice') AND spr.score >= 60
+       AND p.paper_type IN ('pre_test', 'practice') AND spr.is_pass = 1
      LIMIT 1`,
     [studentId, courseId]
   );

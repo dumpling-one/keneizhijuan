@@ -318,9 +318,10 @@ ${JSON.stringify(paper, null, 2)}
 ${JSON.stringify(studentAnswers, null, 2)}
 
 【评分规则】
-- 单选题：3分/题，只有选中正确选项才得3分，否则0分
-- 多选题：4分/题，完全正确得4分，部分正确得2分，有错误选项得0分
-- Java编程题：10分/题，根据代码正确性、完整性、规范性酌情给分
+- 每道题的满分以【试卷信息】中该题的 score 字段为准，不得使用固定分值
+- 单选题：选对得该题满分，选错得0分
+- 多选题：完全正确得该题满分，部分正确得该题满分的一半，有错误选项得0分
+- Java编程题：根据代码正确性、完整性、规范性，在该题满分范围内酌情给分
 
 请严格按以下 JSON 格式返回批阅结果：
 {
@@ -374,7 +375,11 @@ function sanitizeGrade(result, paper) {
 
   if (Array.isArray(result.score_details) && result.score_details.length > 0) {
     result.score_details = result.score_details.map(d => {
-      const max = Number(d.max_score) || maxByQuestion[d.question_id] || 10;
+      // 以试卷中该题的真实满分为准，AI 返回的 max_score 可能是固定默认值
+      const paperMax = Number(maxByQuestion[d.question_id]);
+      const max = Number.isFinite(paperMax) && paperMax > 0
+        ? paperMax
+        : (Number(d.max_score) || 10);
       let score = Number(d.score) || 0;
       score = Math.min(Math.max(score, 0), max);
       return { ...d, max_score: max, score };
@@ -390,22 +395,25 @@ function sanitizeGrade(result, paper) {
 // 模拟批阅
 function mockGradePaper(paper, studentAnswers) {
   let totalScore = 0;
+  let totalPossible = 0;
   const details = [];
-  
+
   for (const q of paper.questions) {
     const ans = studentAnswers[q.id] || '';
+    const full = Number(q.score) || (q.question_type === 'code' ? 10 : q.question_type === 'multi' ? 4 : 3);
+    totalPossible += full;
     let score = 0;
     let isCorrect = false;
-    
+
     if (q.question_type === 'single') {
       isCorrect = ans.trim().toUpperCase() === (q.answer || '').trim().toUpperCase();
-      score = isCorrect ? 3 : 0;
+      score = isCorrect ? full : 0;
     } else if (q.question_type === 'multi') {
       const correct = (q.answer || '').split(',').map(s => s.trim().toUpperCase()).sort();
       const student = ans.split(',').map(s => s.trim().toUpperCase()).sort();
       const match = correct.length > 0 && correct.every((v, i) => v === student[i]);
       isCorrect = match;
-      if (match) score = 4;
+      if (match) score = full;
       else {
         // 部分正确
         const studentSet = new Set(student);
@@ -414,15 +422,15 @@ function mockGradePaper(paper, studentAnswers) {
         correct.forEach(c => studentSet.has(c) && rightCount++);
         let hasWrong = false;
         student.forEach(s => !correctSet.has(s) && (hasWrong = true));
-        score = rightCount > 0 && !hasWrong ? 2 : 0;
+        score = rightCount > 0 && !hasWrong ? Math.round(full / 2) : 0;
       }
     } else if (q.question_type === 'code') {
       // 编程题模拟给分
       const hasCode = ans && ans.length > 20;
-      score = hasCode ? 6 + Math.floor(Math.random() * 4) : 0;
-      isCorrect = score >= 8;
+      score = hasCode ? Math.max(1, full - 2) : 0;
+      isCorrect = hasCode;
     }
-    
+
     totalScore += score;
     details.push({
       question_id: q.id,
@@ -430,17 +438,18 @@ function mockGradePaper(paper, studentAnswers) {
       student_answer: ans,
       correct_answer: q.answer,
       score,
-      max_score: q.score || (q.question_type === 'code' ? 10 : q.question_type === 'multi' ? 4 : 3),
+      max_score: full,
       is_correct: isCorrect,
       analysis: q.analysis || '请参考课件相关知识点',
       code_feedback: q.question_type === 'code' ? '建议参考标准实现，注意边界条件处理' : null
     });
   }
-  
+
   return {
     total_score: totalScore,
     score_details: details,
-    summary: totalScore >= 60 ? '整体表现良好，继续保持！' : '基础较为薄弱，建议加强相关知识点练习',
+    summary: (totalPossible > 0 ? totalScore / totalPossible : 0) >= 0.6
+      ? '整体表现良好，继续保持！' : '基础较为薄弱，建议加强相关知识点练习',
     weak_knowledge_points: ['需要加强练习的知识点']
   };
 }
@@ -747,18 +756,18 @@ function mockGeneratePaper(knowledgePoints, paperType) {
 /**
  * 🔴 智能体4：答疑智能体
  * 输入：学生提问 + 课程资料上下文
- * 输出：答疑内容（仅限课程 Java 范围）
+ * 输出：答疑内容（通用学习问答，正能量导向）
  */
 async function answerQuestion(question, contextContent = '') {
   const messages = [
     {
       role: 'system',
-      content: `你是 Java 课程的专属答疑老师。规则：
-1. 只能回答 Java 相关的课程问题
-2. 优先基于提供的课程资料内容回答
-3. 如果问题超出课程范围，礼貌拒绝并说明
-4. 回答要清晰、适合学生理解，可附带代码示例
-5. 使用中文回答`
+      content: `你是学生的专属学习助手「小智」，友好、专业、有耐心。规则：
+1. 可以回答各类问题：学科知识、编程、学习方法、生活常识、职业规划、心理调适等，不限于某一门课程
+2. 优先基于提供的课程资料内容回答；资料没有覆盖的，用你自身的知识回答
+3. 只回应积极、健康、有益的内容；遇到违法、危险、不良导向的问题，礼貌拒绝并引导到正向话题
+4. 回答要清晰、有条理、适合学生理解，可附带代码示例或学习建议
+5. 使用中文回答，语气亲切自然`
     },
     {
       role: 'user',
@@ -793,7 +802,7 @@ function mockAnswer(question) {
   if (q.includes('异常')) {
     return 'Java 异常体系：Throwable 是根类，下分 Error 和 Exception。Exception 又分为 RuntimeException（运行时异常）和其他异常（检查时异常）。try-catch-finally 捕获处理异常，finally 总是执行。';
   }
-  return '这是一个关于 Java 的问题。建议参考课程资料中的相关章节，或告诉我更具体的问题点，我可以给出更有针对性的解答。您可以问：变量类型、集合框架、面向对象、异常处理、IO流、多线程等 Java 相关问题。';
+  return '我是你的学习助手小智，可以帮你解答学科知识、编程问题、学习方法、生活常识等各类问题。你可以直接告诉我你的疑问，我会尽力给出清晰、易懂的解答。';
 }
 
 /**

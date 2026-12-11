@@ -1,5 +1,7 @@
 <template>
   <div class="review-page">
+    <PageHeader title="作答审阅" desc="按课程、班级、学生逐级筛选，审阅答卷并处理异常分数" />
+
     <!-- 顶部筛选卡片 -->
     <el-card class="filter-card" shadow="never">
       <div class="filter-title">
@@ -66,7 +68,8 @@
         <el-tab-pane label="终结考试" name="final_test" />
       </el-tabs>
 
-      <el-table :data="records" v-loading="loading" stripe style="width: 100%" empty-text="暂无作答记录">
+      <TableSkeleton v-if="loading && !records.length" :rows="6" :columns="6" />
+      <el-table v-else :data="records" v-loading="loading" stripe style="width: 100%">
         <el-table-column prop="student_name" label="学生" width="110" />
         <el-table-column prop="class_name" label="班级" width="120" show-overflow-tooltip />
         <el-table-column prop="paper_title" label="试卷标题" min-width="200" show-overflow-tooltip />
@@ -93,6 +96,14 @@
             <el-button type="primary" link size="small" @click="openDetail(row)">查看作答</el-button>
           </template>
         </el-table-column>
+
+        <template #empty>
+          <EmptyState
+            icon="Tickets"
+            title="暂无作答记录"
+            desc="调整上方筛选条件，或等待学生提交答卷后再来审阅"
+          />
+        </template>
       </el-table>
     </el-card>
 
@@ -208,6 +219,9 @@ import {
   getReviewRecords, getReviewRecordDetail, redoRecord, deleteReviewPaper,
   adjustQuestionScore
 } from '@/api/review'
+import PageHeader from '@/components/PageHeader.vue'
+import TableSkeleton from '@/components/TableSkeleton.vue'
+import EmptyState from '@/components/EmptyState.vue'
 
 // ===== 级联筛选 =====
 const courseTree = ref([])

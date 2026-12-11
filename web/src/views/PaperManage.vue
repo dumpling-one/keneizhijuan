@@ -1,11 +1,9 @@
 <template>
   <div class="paper-manage">
-    <div class="page-head">
-      <div>
-        <h2 class="page-title">试卷管理</h2>
-        <p class="page-sub">按课程与学期组织试卷，支持手动上传整理与 AI 一键生成</p>
-      </div>
-    </div>
+    <PageHeader
+      title="试卷管理"
+      desc="按课程与学期组织试卷，支持手动上传整理与 AI 一键生成"
+    />
     <el-card shadow="never" class="main-card">
       <!-- 顶部筛选 -->
       <div class="filter-bar">
@@ -65,6 +63,7 @@ import PaperTable from './_partials/PaperTable.vue'
 import QuestionEditor from './_partials/QuestionEditor.vue'
 import CreatePaperFlow from './_partials/CreatePaperFlow.vue'
 import { courseLabel } from '@/utils/course'
+import PageHeader from '@/components/PageHeader.vue'
 
 const courses = ref([])
 const bigCategory = ref('')

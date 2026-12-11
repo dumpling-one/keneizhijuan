@@ -15,17 +15,64 @@
     </el-empty>
 
     <template v-else>
-      <div class="permission-bar">
-        <div class="permission-left">
-          <el-icon class="permission-icon"><Trophy /></el-icon>
-          <div>
-            <div class="permission-title">终结考试权限</div>
-            <div class="permission-sub">摸底或补练达到 60 分解锁终结考试；未达标会自动生成定向补练卷</div>
+      <div class="goal-panel" :class="{ achieved: unlocked }">
+        <div class="goal-ring">
+          <svg viewBox="0 0 120 120" class="ring-svg">
+            <defs>
+              <linearGradient id="goalGradDoing" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#8fc0f9" />
+                <stop offset="100%" stop-color="#3f8ef0" />
+              </linearGradient>
+              <linearGradient id="goalGradDone" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#7fdca0" />
+                <stop offset="100%" stop-color="#2fa860" />
+              </linearGradient>
+            </defs>
+            <circle class="ring-track" cx="60" cy="60" r="52" />
+            <circle
+              class="ring-value"
+              cx="60" cy="60" r="52"
+              :stroke="unlocked ? 'url(#goalGradDone)' : 'url(#goalGradDoing)'"
+              :stroke-dasharray="ringCircumference"
+              :stroke-dashoffset="ringOffset"
+            />
+          </svg>
+          <div class="ring-center">
+            <div class="ring-num">{{ bestRate }}<span>%</span></div>
+            <div class="ring-label">最高得分率</div>
           </div>
         </div>
-        <el-tag :type="unlocked ? 'success' : 'info'" effect="dark" size="large">
-          {{ unlocked ? '已解锁' : '未解锁' }}
-        </el-tag>
+
+        <div class="goal-main">
+          <div class="goal-title">
+            <el-icon><Trophy /></el-icon>
+            终结考试达标进度
+            <span class="goal-status" :class="unlocked ? 'on' : 'off'">
+              {{ unlocked ? '已达标 · 已解锁' : '待达标' }}
+            </span>
+          </div>
+          <div class="goal-desc">{{ goalDesc }}</div>
+          <div class="goal-bar">
+            <div class="goal-bar-fill" :style="{ width: barPercent + '%' }"></div>
+            <div class="goal-bar-line"></div>
+          </div>
+          <div class="goal-meta">
+            <span class="goal-chip">达标线 <b>60</b> 分</span>
+            <span class="goal-chip" :class="{ warm: streakDays > 0 }">
+              <el-icon><Sunny /></el-icon>
+              连续达标 <b>{{ streakDays }}</b> 天
+            </span>
+            <span class="goal-chip">已达标次数 <b>{{ passCount }}</b> 次</span>
+          </div>
+        </div>
+
+        <div v-if="nextAction" class="goal-action">
+          <div class="goal-action-title">{{ nextAction.title }}</div>
+          <div class="goal-action-desc">{{ nextAction.desc }}</div>
+          <el-button :type="unlocked ? 'success' : 'primary'" @click="runNextAction">
+            {{ nextAction.btn }}
+          </el-button>
+        </div>
       </div>
 
       <section class="paper-section daily-section">
@@ -78,7 +125,7 @@
       <section class="paper-section">
         <div class="section-title">
           <el-icon><Notebook /></el-icon>AI 定向补练卷
-          <span class="section-tip">摸底或补练低于 60 分会自动生成新的补练卷</span>
+          <span class="section-tip">摸底或补练得分率低于 60% 会自动生成新的补练卷</span>
         </div>
         <el-empty v-if="!practicePapers.length" description="暂无练习卷" :image-size="80" />
         <el-row v-else :gutter="16">
@@ -526,8 +573,8 @@
           :closable="false"
           show-icon
           style="margin: 12px 0"
-          title="未达到 60 分，暂未解锁终结性考试"
-          description="请继续完成 AI 定向补练，补练成绩达到 60 分后即可解锁。"
+          title="得分率未达到 60%，暂未解锁终结性考试"
+          description="请继续完成 AI 定向补练，得分率达到 60% 后即可解锁。"
         />
         <div v-if="result.weak_points?.length" class="weak-points">
           薄弱知识点：{{ result.weak_points.join('、') }}
@@ -547,7 +594,7 @@
           <el-alert
             type="warning"
             :closable="false"
-            title="本次未达 60 分，已为你生成 AI 定向补练卷"
+            title="本次得分率未达 60%，已为你生成 AI 定向补练卷"
             :description="result.next_paper.title"
           />
           <el-button type="warning" style="margin-top: 10px" @click="startNextPractice">
@@ -556,6 +603,7 @@
         </div>
       </div>
       <template #footer>
+        <el-button v-if="result?.is_pass" type="success" @click="goFinalAfterResult">前往终结考试</el-button>
         <el-button type="primary" @click="resultVisible = false">知道了</el-button>
       </template>
     </el-dialog>
@@ -567,7 +615,7 @@ import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import {
-  Refresh, Trophy, Notebook, DocumentChecked, EditPen, MagicStick, Lock, Timer, Warning, Flag, CircleCheck, ZoomIn, ZoomOut
+  Refresh, Trophy, Notebook, DocumentChecked, EditPen, MagicStick, Lock, Timer, Warning, Flag, CircleCheck, ZoomIn, ZoomOut, Sunny
 } from '@element-plus/icons-vue'
 import { getPaperList, getPaperDetail, generateDailyPractice } from '@/api/paper'
 import { submitAnswer, getAnswerRecords } from '@/api/answer'
@@ -609,6 +657,7 @@ const submitting = ref(false)
 const traceMode = ref(false)
 const traceRecord = ref(null)
 const recordByPaper = ref({})
+const recordsAll = ref([])
 
 // 考场规则与诚信承诺书（仅摸底 / 终结闭卷考试进入前展示）
 const commitmentVisible = ref(false)
@@ -968,9 +1017,11 @@ function startCountdown(paperId, minutes) {
 async function loadRecords() {
   if (!studentCourseId.value) {
     recordByPaper.value = {}
+    recordsAll.value = []
     return
   }
   const list = await getAnswerRecords({ course_id: studentCourseId.value }).catch(() => [])
+  recordsAll.value = Array.isArray(list) ? list : []
   const map = {}
   ;(Array.isArray(list) ? list : []).forEach(r => {
     const prev = map[r.paper_id]
@@ -994,6 +1045,142 @@ function isAnswered(paper) {
   const rec = paperRecord(paper)
   return !!rec && isRealSubmission(rec)
     && ['pre_test', 'final_test'].includes(paper.paper_type)
+}
+
+// ===== 达标激励：60% 达标环形进度 + 连续达标天数 =====
+const PASS_LINE = 60
+const RING_CIRCUMFERENCE = 2 * Math.PI * 52
+
+// 只有摸底 / 定向补练的成绩决定终结考试是否解锁
+const gateRecords = computed(() =>
+  recordsAll.value.filter(r =>
+    isRealSubmission(r) && ['pre_test', 'practice'].includes(r.paper_type)
+  )
+)
+
+const bestRate = computed(() => {
+  const scores = gateRecords.value.map(r => Number(r.score) || 0)
+  return scores.length ? Math.min(100, Math.round(Math.max(...scores))) : 0
+})
+
+const ringPercent = computed(() =>
+  Math.min(100, Math.round(bestRate.value / PASS_LINE * 100))
+)
+const barPercent = computed(() => Math.min(100, bestRate.value))
+const ringCircumference = RING_CIRCUMFERENCE
+const ringOffset = computed(() =>
+  RING_CIRCUMFERENCE * (1 - ringPercent.value / 100)
+)
+
+const passCount = computed(() =>
+  gateRecords.value.filter(r => Number(r.is_pass) === 1).length
+)
+
+const goalDesc = computed(() => {
+  if (unlocked.value) return '你已达到 60% 达标线，终结性考试已解锁，尽快完成考试检验学习成果。'
+  if (!gateRecords.value.length) return '完成摸底模拟考或 AI 定向补练，得分率达到 60% 即可解锁终结性考试。'
+  const gap = Math.max(0, PASS_LINE - bestRate.value)
+  return `距离达标还差 ${gap} 分，继续完成一套 AI 定向补练即可提升得分率。`
+})
+
+function dayKey(time) {
+  const d = new Date(time)
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`
+}
+
+// 连续达标天数：从今天（今天未达标则从昨天）开始向前连续统计有达标提交的日期
+const streakDays = computed(() => {
+  const days = new Set()
+  recordsAll.value.forEach(r => {
+    if (Number(r.is_pass) === 1 && r.submit_time) days.add(dayKey(r.submit_time))
+  })
+  if (!days.size) return 0
+  const cursor = new Date()
+  if (!days.has(dayKey(cursor))) cursor.setDate(cursor.getDate() - 1)
+  let n = 0
+  while (days.has(dayKey(cursor))) {
+    n++
+    cursor.setDate(cursor.getDate() - 1)
+  }
+  return n
+})
+
+// 下一步行动：按摸底 / 补练 / 解锁 / 终结 的真实进度给出唯一建议
+const nextAction = computed(() => {
+  if (!course.value) return null
+  const finalTodo = finalPapers.value.find(p => !isAnswered(p)) || finalPapers.value[0]
+  if (finalPapers.value.length && finalPapers.value.every(p => isAnswered(p))) {
+    return {
+      action: 'badges',
+      title: '本课程考试已全部完成',
+      desc: '去徽章中心看看这一阶段收集到的成长徽章。',
+      btn: '查看徽章'
+    }
+  }
+  if (unlocked.value && finalTodo) {
+    return {
+      action: 'final',
+      title: '终结考试已解锁',
+      desc: '你已达标，建议尽快完成终结性考试。',
+      btn: '去考终结考试'
+    }
+  }
+  const preTodo = preTestPapers.value.find(p => !isAnswered(p))
+  if (preTodo) {
+    return {
+      action: 'pre',
+      title: '先完成摸底模拟考',
+      desc: '摸底达到 60% 就能直接解锁终结考试。',
+      btn: '去摸底'
+    }
+  }
+  const practiceTodo = practicePapers.value[0]
+  if (practiceTodo) {
+    return {
+      action: 'practice',
+      title: '继续 AI 定向补练',
+      desc: `当前最高得分率 ${bestRate.value}%，补练达标即可解锁终结考试。`,
+      btn: '开始补练'
+    }
+  }
+  return {
+    action: 'daily',
+    title: '先用考前练习热热身',
+    desc: '熟悉题型与出题范围，表现优秀还能获得徽章。',
+    btn: 'AI 生成考前练习'
+  }
+})
+
+async function runNextAction() {
+  const act = nextAction.value?.action
+  if (!act) return
+  if (act === 'badges') {
+    router.push('/student/badges')
+    return
+  }
+  if (act === 'daily') {
+    handleGenerateDaily()
+    return
+  }
+  const pool = act === 'final'
+    ? finalPapers.value
+    : act === 'pre'
+      ? preTestPapers.value
+      : practicePapers.value
+  const paper = pool.find(p => !isAnswered(p)) || pool[0]
+  if (!paper) {
+    ElMessage.info('暂时没有可用试卷，请稍后点击刷新')
+    return
+  }
+  openPaper(paper)
+}
+
+// 批阅结果弹窗中，达标后可直接进入终结考试
+function goFinalAfterResult() {
+  resultVisible.value = false
+  const paper = finalPapers.value.find(p => !isAnswered(p)) || finalPapers.value[0]
+  if (paper) openPaper(paper)
+  else ElMessage.info('终结考试正在准备中，请稍后刷新')
 }
 
 async function loadPapers() {
@@ -1092,7 +1279,7 @@ async function handleGenerateDaily() {
 
 async function openPaper(paper) {
   if (paper.paper_type === 'final_test' && !unlocked.value) {
-    ElMessage.warning('终结考试尚未解锁，请先完成练习并达到 60 分')
+    ElMessage.warning('终结考试尚未解锁，请先完成练习并让得分率达到 60%')
     return
   }
   // 摸底 / 终结为闭卷正式考试：进入前必须阅读并同意考场规则
@@ -1289,38 +1476,252 @@ onMounted(loadStudentCourses)
   color: #7a90a8;
 }
 
-.permission-bar {
-  background: linear-gradient(135deg, #e9f2fe, #dbeafe);
-  border: 1px solid #d7e8fc;
-  border-radius: 14px;
-  padding: 16px 20px;
+.goal-panel {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 20px;
+  gap: 24px;
+  padding: 20px 24px;
+  margin-bottom: 22px;
+  border-radius: 18px;
+  border: 1px solid #dbe9fb;
+  background: linear-gradient(120deg, #f4f9ff 0%, #eaf3fe 62%, #e2eefc 100%);
+  box-shadow: 0 8px 22px rgba(63, 142, 240, 0.08);
+  overflow: hidden;
 }
 
-.permission-left {
+.goal-panel::after {
+  content: '';
+  position: absolute;
+  right: -70px;
+  top: -90px;
+  width: 220px;
+  height: 220px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.75), transparent 68%);
+  pointer-events: none;
+}
+
+.goal-panel.achieved {
+  border-color: #cdebd8;
+  background: linear-gradient(120deg, #f2fbf5 0%, #e9f8ef 62%, #e1f5e9 100%);
+  box-shadow: 0 8px 22px rgba(47, 168, 96, 0.1);
+}
+
+.goal-ring {
+  position: relative;
+  width: 118px;
+  height: 118px;
+  flex: none;
+}
+
+.ring-svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.ring-track {
+  fill: none;
+  stroke: rgba(63, 142, 240, 0.14);
+  stroke-width: 10;
+}
+
+.goal-panel.achieved .ring-track {
+  stroke: rgba(47, 168, 96, 0.16);
+}
+
+.ring-value {
+  fill: none;
+  stroke-width: 10;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.8s ease;
+}
+
+.ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.ring-num {
+  font-size: 27px;
+  font-weight: 800;
+  line-height: 1;
+  color: #1c3d63;
+}
+
+.ring-num span {
+  font-size: 13px;
+  margin-left: 1px;
+  color: #5b7fa6;
+}
+
+.ring-label {
+  margin-top: 7px;
+  font-size: 11px;
+  color: #7a90a8;
+}
+
+.goal-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.goal-title {
   display: flex;
   align-items: center;
-  gap: 12px;
-}
-
-.permission-icon {
-  font-size: 28px;
-  color: #3f8ef0;
-}
-
-.permission-title {
+  gap: 6px;
   font-size: 15px;
   font-weight: 600;
   color: #1c3d63;
 }
 
-.permission-sub {
+.goal-title .el-icon {
+  color: #3f8ef0;
+}
+
+.goal-panel.achieved .goal-title .el-icon {
+  color: #2fa860;
+}
+
+.goal-status {
+  margin-left: 4px;
+  padding: 2px 10px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.goal-status.off {
+  color: #3f7fc9;
+  background: rgba(63, 142, 240, 0.12);
+}
+
+.goal-status.on {
+  color: #1f8a4c;
+  background: rgba(47, 168, 96, 0.14);
+}
+
+.goal-desc {
+  margin-top: 7px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #6d88a5;
+}
+
+.goal-bar {
+  position: relative;
+  height: 9px;
+  margin-top: 14px;
+  border-radius: 6px;
+  background: rgba(63, 142, 240, 0.13);
+  overflow: hidden;
+}
+
+.goal-panel.achieved .goal-bar {
+  background: rgba(47, 168, 96, 0.14);
+}
+
+.goal-bar-fill {
+  height: 100%;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #8fc0f9, #3f8ef0);
+  transition: width 0.6s ease;
+}
+
+.goal-panel.achieved .goal-bar-fill {
+  background: linear-gradient(90deg, #7fdca0, #2fa860);
+}
+
+.goal-bar-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 60%;
+  width: 2px;
+  background: rgba(28, 61, 99, 0.28);
+}
+
+.goal-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.goal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 8px;
   font-size: 12px;
+  color: #5b7fa6;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(63, 142, 240, 0.14);
+}
+
+.goal-chip b {
+  color: #1c3d63;
+  font-weight: 700;
+}
+
+.goal-chip.warm {
+  color: #b88230;
+  border-color: rgba(230, 162, 60, 0.3);
+  background: #fffaf0;
+}
+
+.goal-chip.warm b {
+  color: #d48806;
+}
+
+.goal-action {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 218px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 6px 16px rgba(63, 142, 240, 0.1);
+}
+
+.goal-action-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #1c3d63;
+}
+
+.goal-action-desc {
+  margin: 6px 0 12px;
+  font-size: 12px;
+  line-height: 1.6;
   color: #7a90a8;
-  margin-top: 4px;
+}
+
+.goal-action .el-button {
+  width: 100%;
+}
+
+@media (max-width: 900px) {
+  .goal-panel {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 16px;
+  }
+
+  .goal-ring {
+    margin: 0 auto;
+  }
+
+  .goal-action {
+    width: auto;
+  }
 }
 
 .paper-section {

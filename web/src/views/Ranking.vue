@@ -1,12 +1,10 @@
 <template>
   <div class="ranking">
-    <div class="rank-hero">
-      <div>
-        <h2>学生排名</h2>
-        <p>按考试记录查看学生成绩排名与整体平均分</p>
-      </div>
-      <div class="hero-chip">{{ list.length }} 条成绩记录</div>
-    </div>
+    <PageHeader
+      title="学生排名"
+      desc="按考试记录查看学生成绩排名与整体平均分"
+      :badge="list.length + ' 条成绩记录'"
+    />
 
     <el-card shadow="never" class="main-card">
       <!-- 筛选 -->
@@ -94,6 +92,7 @@ import { courseLabel } from '@/utils/course'
 import { getRanking } from '@/api/stats'
 import { getStudentClasses } from '@/api/user'
 import { formatDateTime } from '@/utils/datetime'
+import PageHeader from '@/components/PageHeader.vue'
 
 const courses = ref([])
 const bigCategory = ref('')

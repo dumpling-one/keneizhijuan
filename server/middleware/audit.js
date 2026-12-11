@@ -39,6 +39,60 @@ function clientSource(req) {
   return 'Web';
 }
 
+/** 取请求来源域名（优先 Origin，其次 Referer），用于区分是哪一个前端系统 */
+function originHost(req) {
+  const raw = req.headers.origin || req.headers.referer || '';
+  if (!raw) return '';
+  try {
+    return new URL(String(raw)).host.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 默认记录所有客户端访问（含站长本人设备），仅忽略本地回环地址。
+ * 如需临时排除个别 IP，可通过环境变量 MONITOR_IGNORE_IPS 配置，
+ * 逗号分隔，支持精确 IP 或通配符；当前生产环境未配置，即所有访问均记录。
+ */
+const IGNORE_PATTERNS = String(process.env.MONITOR_IGNORE_IPS || '')
+  .split(',')
+  .map(s => s.trim())
+  .filter(Boolean);
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function ipMatches(ip, pattern) {
+  if (!ip || !pattern) return false;
+  if (ip === pattern) return true;
+  if (pattern.includes('*')) {
+    const re = new RegExp('^' + pattern.split('*').map(escapeRegExp).join('.*') + '$');
+    return re.test(ip);
+  }
+  return false;
+}
+
+function isMonitorIgnored(req) {
+  const ip = clientIp(req);
+  if (!ip) return false;
+  if (ip === '::1' || ip === '127.0.0.1') return true;
+  return IGNORE_PATTERNS.some(p => ipMatches(ip, p));
+}
+
+/**
+ * 客户端系统标识：
+ * - 前端可主动带 X-Client-App 请求头指定系统名（推荐，最准确）
+ * - 否则回退到来源域名，例如 dumpling-one.github.io / 另一个系统的域名
+ */
+function clientApp(req) {
+  const custom = String(req.headers['x-client-app'] || '').trim().slice(0, 80);
+  const host = originHost(req);
+  if (custom && host) return `${custom} (${host})`;
+  return custom || host || '';
+}
+
 const SENSITIVE_KEYS = new Set([
   'password', 'oldpassword', 'newpassword', 'confirmpassword',
   'apikey', 'api_key', 'token', 'secret'
@@ -103,14 +157,15 @@ async function insertLog(entry) {
     await pool.query(
       `INSERT INTO operation_log
         (user_id, user_name, role, action, entity_type, entity_id, entity_title,
-         method, path, label, detail, ip, source, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         method, path, label, detail, ip, source, client, origin, user_agent, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         entry.user_id ?? null, entry.user_name ?? null, entry.role ?? null,
         entry.action, entry.entity_type ?? null, entry.entity_id ?? null,
         entry.entity_title ?? null, entry.method ?? null, entry.path ?? null,
         entry.label ?? null, entry.detail ?? null, entry.ip ?? null,
-        entry.source ?? null, entry.status || 'active'
+        entry.source ?? null, entry.client ?? null, entry.origin ?? null,
+        entry.user_agent ?? null, entry.status || 'active'
       ]
     );
   } catch (err) {
@@ -121,7 +176,7 @@ async function insertLog(entry) {
 /** 全局：更新用户最后活跃时间（节流） */
 function trackActivity(req, res, next) {
   const decoded = decodeToken(req);
-  if (decoded && decoded.userId) {
+  if (decoded && decoded.userId && !isMonitorIgnored(req)) {
     const now = Date.now();
     const last = activeThrottle.get(decoded.userId) || 0;
     if (now - last > ACTIVE_THROTTLE_MS) {
@@ -148,6 +203,8 @@ function auditLog(req, res, next) {
 
       const decoded = decodeToken(req);
       if (!decoded) return;
+      // 若配置了忽略 IP（当前默认不配置），该来源不记录操作
+      if (isMonitorIgnored(req)) return;
 
       const action = method === 'DELETE' ? 'delete'
         : (method === 'PUT' || method === 'PATCH') ? 'update' : 'create';
@@ -164,7 +221,10 @@ function auditLog(req, res, next) {
         label: labelFor(method, path.split('?')[0]),
         detail: sanitizeBody(req.body || {}),
         ip: clientIp(req),
-        source: clientSource(req)
+        source: clientSource(req),
+        client: clientApp(req),
+        origin: originHost(req),
+        user_agent: String(req.headers['user-agent'] || '').slice(0, 255)
       });
     } catch (_) {
       // 日志失败绝不影响主流程
@@ -175,8 +235,13 @@ function auditLog(req, res, next) {
 
 /** 登录成功后调用：更新登录信息并写一条 login 日志 */
 async function recordLogin(user, req) {
+  // 若配置了忽略 IP（当前默认不配置），该来源登录不记录、不更新在线状态
+  if (isMonitorIgnored(req)) return;
   const ip = clientIp(req);
   const source = clientSource(req);
+  const client = clientApp(req);
+  const origin = originHost(req);
+  const ua = String(req.headers['user-agent'] || '').slice(0, 255);
   try {
     await pool.query(
       `UPDATE "user" SET last_login_at = CURRENT_TIMESTAMP, last_active_at = CURRENT_TIMESTAMP, last_ip = ? WHERE id = ?`,
@@ -196,8 +261,11 @@ async function recordLogin(user, req) {
     path: '/api/user/login',
     label: '登录系统',
     ip,
-    source
+    source,
+    client,
+    origin,
+    user_agent: ua
   });
 }
 
-module.exports = { trackActivity, auditLog, recordLogin, insertLog, labelFor, clientSource };
+module.exports = { trackActivity, auditLog, recordLogin, insertLog, labelFor, clientSource, originHost, clientApp, isMonitorIgnored };

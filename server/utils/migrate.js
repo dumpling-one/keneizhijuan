@@ -34,6 +34,11 @@ async function runMigrations() {
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )`);
 
+    // 多前端区分：记录调用方域名 / 自定义客户端标识 / User-Agent
+    await pool.query(`ALTER TABLE operation_log ADD COLUMN IF NOT EXISTS client VARCHAR(150)`);
+    await pool.query(`ALTER TABLE operation_log ADD COLUMN IF NOT EXISTS origin VARCHAR(255)`);
+    await pool.query(`ALTER TABLE operation_log ADD COLUMN IF NOT EXISTS user_agent VARCHAR(255)`);
+
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_oplog_user ON operation_log (user_id, created_at DESC)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_oplog_created ON operation_log (created_at DESC)`);
 
