@@ -45,9 +45,14 @@ export function saveReviewPoints(recordId, points) {
   return request({ url: `/review/record/${recordId}/points`, method: 'put', data: { points } })
 }
 
-// 确认入库：计入统计与徽章、考试资格
+// 核验成绩：成绩生效，计入统计与徽章、考试资格
 export function confirmReview(recordId) {
   return request({ url: `/review/record/${recordId}/confirm`, method: 'post' })
+}
+
+// 批量核验成绩：一次让多份答卷生效
+export function confirmReviewBatch(recordIds) {
+  return request({ url: '/review/records/confirm-batch', method: 'post', data: { record_ids: recordIds } })
 }
 
 // 让 AI 重新生成要点批阅结果

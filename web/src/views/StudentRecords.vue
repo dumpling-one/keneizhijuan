@@ -50,6 +50,18 @@
               </el-tag>
             </template>
           </el-table-column>
+          <el-table-column label="批阅状态" width="116" align="center">
+            <template #default="{ row }">
+              <el-tooltip
+                :content="row.review_status === 'confirmed' ? '老师已核验，成绩已生效并计入排名' : '等待老师核验，暂不计入排名与统计'"
+                placement="top"
+              >
+                <el-tag size="small" round effect="plain" :type="row.review_status === 'confirmed' ? 'success' : 'warning'">
+                  {{ row.review_status === 'confirmed' ? '已生效' : '待核验' }}
+                </el-tag>
+              </el-tooltip>
+            </template>
+          </el-table-column>
           <el-table-column prop="submit_time" label="提交时间" width="180">
             <template #default="{ row }">{{ formatDateTime(row.submit_time) }}</template>
           </el-table-column>
@@ -78,6 +90,9 @@
               {{ detail.is_pass ? '通过' : '未通过' }}
             </el-tag>
             <span class="rec-type">{{ paperTypeText(detail.paper_type) }}</span>
+            <el-tag size="small" round effect="plain" :type="detail.review_status === 'confirmed' ? 'success' : 'warning'">
+              {{ detail.review_status === 'confirmed' ? '成绩已生效' : '待老师核验' }}
+            </el-tag>
           </div>
         </div>
       </template>
@@ -100,7 +115,7 @@
             </div>
             <span class="rp-score">{{ p.got_score }}/{{ p.full_score }}</span>
           </div>
-          <div class="rp-tip">要点由 AI 依据评分标准逐条判断，教师核对确认后计入正式成绩</div>
+          <div class="rp-tip">要点由 AI 依据评分标准逐条判断，老师核验后成绩生效并计入正式排名</div>
         </div>
         <el-empty v-else description="本次答卷暂无要点批阅结果" :image-size="70" />
       </div>

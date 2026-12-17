@@ -452,10 +452,11 @@ router.post('/redo/:recordId', async (req, res) => {
     const rec = records[0];
     if (!(await canAccessCourse(req.user, rec.course_id))) return fail(res, '无权限', 403);
 
-    // 分数归零 + 清空作答与反馈，保留记录让学生端可见"0 分待重做"
+    // 分数归零 + 清空作答与反馈，并把核验状态退回待核验，使该成绩不再计入统计
     await pool.query(
       `UPDATE student_paper_record 
-       SET score = 0, is_pass = 0, student_answers = NULL, ai_feedback = NULL
+       SET score = 0, is_pass = 0, student_answers = NULL, ai_feedback = NULL,
+           review_status = 'pending', confirmed_at = NULL, confirmed_by = NULL
        WHERE id = ?`,
       [recordId]
     );
@@ -470,7 +471,7 @@ router.post('/redo/:recordId', async (req, res) => {
       paper_id: rec.paper_id,
       student_id: rec.student_id,
       revoked_badges: revoked
-    }, '已打回，分数已归零，学生可重新作答');
+    }, '已打回：成绩已清零并退回待核验，学生可重新作答');
   } catch (err) {
     console.error(err);
     fail(res, '打回重做失败');
@@ -592,7 +593,7 @@ router.put('/record/:id/points', async (req, res) => {
       review_status: rec.review_status || 'pending',
       points,
       point_stats: stats
-    }, '要点已保存，确认入库后计入统计');
+    }, '要点已保存，核验成绩后才计入统计');
   } catch (err) {
     console.error(err);
     fail(res, '保存要点失败');
@@ -601,7 +602,7 @@ router.put('/record/:id/points', async (req, res) => {
 
 /**
  * POST /api/review/record/:id/confirm
- * 确认入库：教师核对完成后写入正式成绩，参与统计与徽章、考试资格判定
+ * 核验成绩：教师核对完成后写入正式成绩，参与统计与徽章、考试资格判定
  */
 router.post('/record/:id/confirm', async (req, res) => {
   const recordId = req.params.id;
@@ -618,8 +619,22 @@ router.post('/record/:id/confirm', async (req, res) => {
 
     let feedback = {};
     try { feedback = JSON.parse(rec.ai_feedback || '{}') || {}; } catch (_) { feedback = {}; }
+
+    // 已核验的答卷不重复处理，直接给出明确提示
+    if (rec.review_status === 'confirmed') {
+      return success(res, {
+        record_id: Number(recordId),
+        score: Number(rec.score) || 0,
+        is_pass: rec.is_pass,
+        review_status: 'confirmed',
+        already: true,
+        revoked_badges: [],
+        new_badges: []
+      }, '该答卷已完成核验，成绩已生效，无需重复操作');
+    }
+
     if (!Array.isArray(feedback.points) || feedback.points.length === 0) {
-      return fail(res, '该答卷还没有要点批阅结果，无法确认');
+      return fail(res, '该答卷还没有要点批阅结果，无法核验');
     }
 
     await pool.query(
@@ -647,10 +662,84 @@ router.post('/record/:id/confirm', async (req, res) => {
       review_status: 'confirmed',
       revoked_badges: revoked,
       new_badges: earned
-    }, '已确认入库，成绩计入统计');
+    }, '已完成核验，成绩已生效并计入统计');
   } catch (err) {
     console.error(err);
-    fail(res, '确认入库失败');
+    fail(res, '核验失败');
+  }
+});
+
+/**
+ * POST /api/review/records/confirm-batch
+ * 批量核验：把选中的待核验答卷一次性置为已生效
+ * body: { record_ids: number[] }
+ */
+router.post('/records/confirm-batch', async (req, res) => {
+  const ids = Array.isArray(req.body?.record_ids)
+    ? [...new Set(req.body.record_ids.map(Number).filter(n => Number.isInteger(n) && n > 0))]
+    : [];
+  if (!ids.length) return fail(res, '请选择要核验的答卷');
+
+  const result = { confirmed_count: 0, already_count: 0, denied_count: 0, skipped: [] };
+  try {
+    for (const id of ids) {
+      const [records] = await pool.query(
+        `SELECT spr.*, p.paper_type, p.course_id
+         FROM student_paper_record spr JOIN paper p ON spr.paper_id = p.id
+         WHERE spr.id = ?`,
+        [id]
+      );
+      if (records.length === 0) {
+        result.skipped.push({ record_id: id, reason: '答卷不存在' });
+        continue;
+      }
+      const rec = records[0];
+      if (!(await canAccessCourse(req.user, rec.course_id))) {
+        result.denied_count += 1;
+        continue;
+      }
+      if (rec.review_status === 'confirmed') {
+        result.already_count += 1;
+        continue;
+      }
+
+      let feedback = {};
+      try { feedback = JSON.parse(rec.ai_feedback || '{}') || {}; } catch (_) { feedback = {}; }
+      if (!Array.isArray(feedback.points) || feedback.points.length === 0) {
+        result.skipped.push({ record_id: id, reason: '尚无评分要点' });
+        continue;
+      }
+
+      await pool.query(
+        `UPDATE student_paper_record
+         SET review_status = 'confirmed', confirmed_at = NOW(), confirmed_by = ?
+         WHERE id = ?`,
+        [req.user.id, id]
+      );
+      await syncAfterPaperInvalidated(rec.student_id, rec.paper_id, rec.course_id, rec.paper_type);
+      await awardForSubmission(
+        rec.student_id,
+        { id: rec.paper_id, paper_type: rec.paper_type },
+        Number(rec.score) || 0,
+        rec.is_pass === 1
+      );
+      result.confirmed_count += 1;
+    }
+
+    let msg;
+    if (result.confirmed_count > 0) {
+      msg = `已核验 ${result.confirmed_count} 份答卷`;
+      if (result.already_count) msg += `，${result.already_count} 份此前已生效`;
+      if (result.skipped.length) msg += `，${result.skipped.length} 份因缺少要点跳过`;
+    } else if (result.already_count > 0) {
+      msg = '所选答卷均已完成核验，无需重复操作';
+    } else {
+      msg = '没有可核验的答卷';
+    }
+    success(res, result, msg);
+  } catch (err) {
+    console.error(err);
+    fail(res, '批量核验失败');
   }
 });
 
@@ -711,7 +800,7 @@ router.post('/record/:id/ai-review', async (req, res) => {
       points: result.points || [],
       graded_by: result.graded_by,
       summary: result.summary || ''
-    }, 'AI 已重新生成要点，请核对后确认入库');
+    }, 'AI 已重新生成要点，请核对后核验成绩');
   } catch (err) {
     console.error(err);
     fail(res, 'AI 重新批阅失败');

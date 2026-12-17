@@ -68,8 +68,37 @@
         <el-tab-pane label="终结考试" name="final_test" />
       </el-tabs>
 
-      <TableSkeleton v-if="loading && !records.length" :rows="6" :columns="6" />
-      <el-table v-else :data="records" v-loading="loading" stripe style="width: 100%">
+      <!-- 批量核验工具条 -->
+      <div v-if="records.length" class="batch-bar">
+        <div class="batch-info">
+          已选 <b>{{ selectedRows.length }}</b> 份，其中待核验 <b class="pending-count">{{ selectedPendingCount }}</b> 份
+        </div>
+        <div class="batch-actions">
+          <el-button link :disabled="!selectedRows.length" @click="clearSelection">清空选择</el-button>
+          <el-button
+            type="primary"
+            :loading="batchConfirming"
+            :disabled="!selectedPendingCount"
+            @click="handleBatchConfirm"
+          >
+            <el-icon><Select /></el-icon>
+            批量核验成绩
+          </el-button>
+        </div>
+      </div>
+
+      <TableSkeleton v-if="loading && !records.length" :rows="6" :columns="7" />
+      <el-table
+        v-else
+        ref="tableRef"
+        :data="records"
+        v-loading="loading"
+        stripe
+        row-key="record_id"
+        style="width: 100%"
+        @selection-change="onSelectionChange"
+      >
+        <el-table-column type="selection" width="46" :selectable="row => row.review_status !== 'confirmed'" />
         <el-table-column prop="student_name" label="学生" width="110" />
         <el-table-column prop="class_name" label="班级" width="120" show-overflow-tooltip />
         <el-table-column prop="paper_title" label="试卷标题" min-width="200" show-overflow-tooltip />
@@ -86,6 +115,18 @@
         <el-table-column label="是否通过" width="100" align="center">
           <template #default="{ row }">
             <el-tag size="small" :type="row.is_pass ? 'success' : 'danger'">{{ row.is_pass ? '通过' : '未通过' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="批阅状态" width="116" align="center">
+          <template #default="{ row }">
+            <el-tooltip
+              :content="row.review_status === 'confirmed' ? '成绩已生效，参与统计与排名' : '待核验，暂不计入统计与排名'"
+              placement="top"
+            >
+              <el-tag size="small" round effect="plain" :type="row.review_status === 'confirmed' ? 'success' : 'warning'">
+                {{ row.review_status === 'confirmed' ? '已生效' : '待核验' }}
+              </el-tag>
+            </el-tooltip>
           </template>
         </el-table-column>
         <el-table-column prop="submit_time" label="提交时间" width="170">
@@ -134,7 +175,7 @@
               class="review-flag"
               :class="detail.record?.review_status === 'confirmed' ? 'confirmed' : 'pending'"
             >
-              {{ detail.record?.review_status === 'confirmed' ? '批阅已确认' : '待教师确认' }}
+              {{ detail.record?.review_status === 'confirmed' ? '已核验生效' : '待核验' }}
             </span>
           </div>
           <div v-if="detail.summary" class="score-summary">{{ detail.summary }}</div>
@@ -148,7 +189,7 @@
           type="warning"
           :closable="false"
           show-icon
-          title="请按评分要点逐条核对：勾选表示命中，可改分值表示部分命中；确认入库后成绩才参与统计、排名与终结考试判定"
+          title="请按评分要点逐条核对：勾选表示命中，可改分值表示部分命中；核验成绩后成绩才参与统计、排名与终结考试判定"
         />
 
         <!-- 逐题详情 -->
@@ -246,27 +287,35 @@
 
       <template #footer>
         <div class="detail-footer">
-          <div class="footer-left">
-            <el-button :loading="reviewerLoading" @click="openReviewerSessions">
-              <el-icon style="margin-right:4px"><ChatLineSquare /></el-icon>学生复盘记录
+          <div class="footer-tools">
+            <el-button text :loading="reviewerLoading" @click="openReviewerSessions">
+              <el-icon><ChatLineSquare /></el-icon>学生复盘记录
             </el-button>
-            <el-button :loading="regenerating" @click="handleRegeneratePoints">AI 重新批阅</el-button>
+            <span class="tool-sep"></span>
+            <el-button text :loading="regenerating" @click="handleRegeneratePoints">
+              <el-icon><MagicStick /></el-icon>AI 重新批阅
+            </el-button>
+            <span class="tool-sep"></span>
+            <el-button text type="warning" :loading="acting" @click="handleRedo">
+              <el-icon><RefreshLeft /></el-icon>打回重做
+            </el-button>
+            <el-button v-if="canHardDelete" text type="danger" :loading="acting" @click="handleHardDelete">
+              <el-icon><DeleteFilled /></el-icon>彻底删除
+            </el-button>
           </div>
-          <div class="footer-right">
+          <div class="footer-actions">
             <el-button @click="closeDetail">关闭</el-button>
-            <el-button type="warning" :loading="acting" @click="handleRedo">
-              <el-icon style="margin-right:4px"><RefreshLeft /></el-icon>打回重做
-            </el-button>
-            <el-button v-if="canHardDelete" type="danger" :loading="acting" @click="handleHardDelete">
-              <el-icon style="margin-right:4px"><DeleteFilled /></el-icon>彻底删除
-            </el-button>
             <el-button :loading="savingPoints" @click="handleSavePoints">保存要点</el-button>
             <el-button
-              type="primary"
+              class="btn-verify"
+              :class="{ done: detail.record?.review_status === 'confirmed' }"
+              :type="detail.record?.review_status === 'confirmed' ? 'success' : 'primary'"
               :loading="confirming"
-              :disabled="detail.record?.review_status === 'confirmed'"
               @click="handleConfirm"
-            >{{ detail.record?.review_status === 'confirmed' ? '已确认入库' : '确认入库' }}</el-button>
+            >
+              <el-icon><CircleCheckFilled /></el-icon>
+              {{ detail.record?.review_status === 'confirmed' ? '已核验生效' : '核验成绩' }}
+            </el-button>
           </div>
         </div>
       </template>
@@ -309,11 +358,11 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Filter, RefreshLeft, DeleteFilled, CircleCheckFilled, CircleCloseFilled, ChatLineSquare } from '@element-plus/icons-vue'
+import { Filter, RefreshLeft, DeleteFilled, CircleCheckFilled, CircleCloseFilled, ChatLineSquare, Select, MagicStick } from '@element-plus/icons-vue'
 import {
   getCourseTree, getReviewClasses, getReviewStudents,
   getReviewRecords, getReviewRecordDetail, redoRecord, deleteReviewPaper,
-  adjustQuestionScore, saveReviewPoints, confirmReview, regenerateReviewPoints,
+  adjustQuestionScore, saveReviewPoints, confirmReview, confirmReviewBatch, regenerateReviewPoints,
   getReviewerSessions
 } from '@/api/review'
 import PageHeader from '@/components/PageHeader.vue'
@@ -407,10 +456,59 @@ function onStudentChange() {
 const activeType = ref('')
 const records = ref([])
 const loading = ref(false)
+const tableRef = ref(null)
+const selectedRows = ref([])
+const batchConfirming = ref(false)
+
+const selectedPendingCount = computed(() =>
+  selectedRows.value.filter(r => r.review_status !== 'confirmed').length
+)
+
+function onSelectionChange(rows) {
+  selectedRows.value = rows || []
+}
+
+function clearSelection() {
+  tableRef.value?.clearSelection()
+  selectedRows.value = []
+}
+
+async function handleBatchConfirm() {
+  const pending = selectedRows.value.filter(r => r.review_status !== 'confirmed')
+  if (!pending.length) {
+    ElMessage.info('所选答卷均已完成核验，无需重复操作')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `将核验 ${pending.length} 份答卷，核验后成绩参与统计、排名与终结考试判定，确定继续？`,
+      '批量核验成绩',
+      { confirmButtonText: '批量核验', cancelButtonText: '再核对一下', type: 'warning' }
+    )
+  } catch { return }
+
+  batchConfirming.value = true
+  try {
+    const res = await confirmReviewBatch(pending.map(r => r.record_id))
+    const skipped = res?.skipped?.length || 0
+    ElMessage.success(
+      `已核验 ${res?.confirmed_count || 0} 份答卷` +
+      (res?.already_count ? `，${res.already_count} 份此前已生效` : '') +
+      (skipped ? `，${skipped} 份因缺少要点跳过` : '')
+    )
+    clearSelection()
+    await loadRecords()
+  } catch (e) {
+    ElMessage.error('批量核验失败')
+  } finally {
+    batchConfirming.value = false
+  }
+}
 
 async function loadRecords() {
   if (!selectedCourseId.value) {
     records.value = []
+    selectedRows.value = []
     return
   }
   loading.value = true
@@ -425,6 +523,7 @@ async function loadRecords() {
     ElMessage.error('加载作答记录失败')
   } finally {
     loading.value = false
+    selectedRows.value = []
   }
 }
 
@@ -507,7 +606,7 @@ async function saveQuestionScore(q) {
   }
 }
 
-// ===== 要点核对与确认入库 =====
+// ===== 要点核对与核验成绩 =====
 const savingPoints = ref(false)
 const confirming = ref(false)
 const regenerating = ref(false)
@@ -560,7 +659,7 @@ async function handleSavePoints() {
       q.edit_score = q.got_score
       q.is_correct = q.got_score >= Number(q.score)
     })
-    ElMessage.success(`要点已保存，当前总分 ${res.score} 分；确认入库后才计入统计`)
+    ElMessage.success(`要点已保存，当前总分 ${res.score} 分；核验成绩后才计入统计`)
     loadRecords()
   } catch (e) {
     ElMessage.error('保存要点失败')
@@ -570,11 +669,15 @@ async function handleSavePoints() {
 }
 
 async function handleConfirm() {
+  if (detail.value.record?.review_status === 'confirmed') {
+    ElMessage.info('该答卷已完成核验，成绩已生效，无需重复操作')
+    return
+  }
   try {
     await ElMessageBox.confirm(
-      '确认入库后，本次成绩将参与统计、排名与终结考试判定，确定继续？',
-      '确认入库',
-      { confirmButtonText: '确认入库', cancelButtonText: '再核对一下', type: 'warning' }
+      '核验成绩后，本次成绩将参与统计、排名与终结考试判定，确定继续？',
+      '核验成绩',
+      { confirmButtonText: '核验成绩', cancelButtonText: '再核对一下', type: 'warning' }
     )
   } catch { return }
   confirming.value = true
@@ -585,10 +688,10 @@ async function handleConfirm() {
     detail.value.record.is_pass = res.is_pass
     const extras = []
     if (res.new_badges?.length) extras.push('获得徽章：' + res.new_badges.map(b => b.name).join('、'))
-    ElMessage.success(`已确认入库，本次成绩 ${res.score} 分${extras.length ? '；' + extras.join('；') : ''}`)
+    ElMessage.success(`已完成核验，本次成绩 ${res.score} 分${extras.length ? '；' + extras.join('；') : ''}`)
     loadRecords()
   } catch (e) {
-    ElMessage.error('确认入库失败')
+    ElMessage.error('核验失败')
   } finally {
     confirming.value = false
   }
@@ -607,7 +710,7 @@ async function handleRegeneratePoints() {
   try {
     await regenerateReviewPoints(detail.value.record.id)
     await openDetail({ record_id: detail.value.record.id })
-    ElMessage.success('AI 已重新生成要点，请核对后确认入库')
+    ElMessage.success('AI 已重新生成要点，请核对后核验成绩')
   } catch (e) {
     ElMessage.error('AI 重新批阅失败')
   } finally {
@@ -644,7 +747,7 @@ function closeDetail() {
 async function handleRedo() {
   try {
     await ElMessageBox.confirm(
-      `确定将「${detail.value.paper?.title}」打回给学生 ${detail.value.record?.student_name} 重做吗？该生当前作答记录将被清除。`,
+      `确定将「${detail.value.paper?.title}」打回给学生 ${detail.value.record?.student_name} 重做吗？该生当前作答与成绩将被清零，并退回待核验状态，不再计入统计与排名。`,
       '打回重做',
       { confirmButtonText: '确定打回', cancelButtonText: '取消', type: 'warning' }
     )
@@ -664,9 +767,9 @@ async function handleRedo() {
       practice_perfect: '满分学霸'
     }
     if (revoked.length) {
-      ElMessage.success(`已打回，成绩归零，同时收回徽章：${revoked.map(c => badgeNames[c] || c).join('、')}`)
+      ElMessage.success(`已打回：成绩清零并退回待核验，同时收回徽章：${revoked.map(c => badgeNames[c] || c).join('、')}`)
     } else {
-      ElMessage.success('已打回，学生端可重新作答')
+      ElMessage.success('已打回：成绩清零并退回待核验，学生端可重新作答')
     }
     detailVisible.value = false
     loadRecords()
@@ -784,6 +887,40 @@ onMounted(loadCourseTree)
 }
 .score-text.pass { color: #67c23a; }
 .score-text.fail { color: #f56c6c; }
+
+/* 批量核验工具条 */
+.batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, #f4f8ff, #f7fafd);
+  border: 1px solid #e6eefb;
+}
+.batch-info {
+  font-size: 13px;
+  color: #5b667a;
+}
+.batch-info b {
+  color: #2f6fed;
+  font-size: 14px;
+  margin: 0 2px;
+}
+.batch-info .pending-count {
+  color: #d18b0a;
+}
+.batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.batch-actions .el-button .el-icon {
+  margin-right: 4px;
+}
 
 /* 详情弹窗 */
 .detail-header .detail-title {
@@ -913,14 +1050,72 @@ onMounted(loadCourseTree)
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
+  padding: 2px 4px;
 }
-.footer-left,
-.footer-right {
+.footer-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 8px;
+  border-radius: 12px;
+  background: #f5f7fb;
+  border: 1px solid #ebeff7;
+}
+.footer-tools .el-button {
+  margin-left: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #5b667a;
+  transition: all .18s;
+}
+.footer-tools .el-button .el-icon {
+  margin-right: 5px;
+}
+.footer-tools .el-button:hover {
+  background: #fff;
+  color: #2f6fed;
+  box-shadow: 0 2px 6px rgba(20, 40, 80, .08);
+}
+.footer-tools .el-button.el-button--warning {
+  color: #c07d10;
+}
+.footer-tools .el-button.el-button--warning:hover {
+  color: #d9910f;
+}
+.footer-tools .el-button.el-button--danger {
+  color: #d15c5c;
+}
+.footer-tools .el-button.el-button--danger:hover {
+  color: #e04b4b;
+}
+.tool-sep {
+  width: 1px;
+  height: 16px;
+  background: #e2e7f0;
+  margin: 0 2px;
+}
+.footer-actions {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+.footer-actions .el-button {
+  margin-left: 0;
+  min-width: 84px;
+}
+.btn-verify {
+  font-weight: 600;
+  min-width: 112px;
+  box-shadow: 0 6px 16px rgba(47, 111, 237, .22);
+}
+.btn-verify .el-icon {
+  margin-right: 5px;
+}
+.btn-verify.done {
+  box-shadow: 0 6px 16px rgba(103, 194, 58, .2);
 }
 
 /* 批阅状态标记 */
