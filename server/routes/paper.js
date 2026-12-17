@@ -130,7 +130,7 @@ router.post('/daily-practice', auth, async (req, res) => {
     const paperId = paperRes.insertId;
 
     for (const q of result.questions) {
-      const score = q.question_type === 'code' ? 10 : q.question_type === 'multi' ? 4 : 3;
+      const score = q.question_type === 'code' ? 10 : q.question_type === 'multi' ? 4 : q.question_type === 'fill' ? 4 : q.question_type === 'fix' ? 6 : 3;
       await pool.query(
         `INSERT INTO question (paper_id, difficulty, question_type, title, option_a, option_b, option_c, option_d, answer, analysis, score)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -194,11 +194,11 @@ router.post('/:id/questions', auth, async (req, res) => {
 
   const { question_type, difficulty, title, option_a, option_b, option_c, option_d, answer, analysis, score, knowledge_point_id } = req.body;
   if (!question_type || !difficulty || !title) return fail(res, '请填写题型、难度和题干');
-  if (!['single', 'multi', 'code'].includes(question_type)) return fail(res, '题型不合法');
+  if (!['single', 'multi', 'code', 'fill', 'fix'].includes(question_type)) return fail(res, '题型不合法');
   if (!['simple', 'middle', 'hard'].includes(difficulty)) return fail(res, '难度不合法');
 
   try {
-    const finalScore = Number(score) > 0 ? Number(score) : (question_type === 'code' ? 10 : question_type === 'multi' ? 4 : 3);
+    const finalScore = Number(score) > 0 ? Number(score) : (question_type === 'code' ? 10 : question_type === 'multi' ? 4 : question_type === 'fill' ? 4 : question_type === 'fix' ? 6 : 3);
     const [result] = await pool.query(
       `INSERT INTO question (paper_id, knowledge_point_id, difficulty, question_type, title,
         option_a, option_b, option_c, option_d, answer, analysis, score)
@@ -232,7 +232,7 @@ router.put('/:id/questions/:qid', auth, async (req, res) => {
     );
     if (rows.length === 0) return fail(res, '题目不存在');
 
-    const finalScore = Number(score) > 0 ? Number(score) : (question_type === 'code' ? 10 : question_type === 'multi' ? 4 : 3);
+    const finalScore = Number(score) > 0 ? Number(score) : (question_type === 'code' ? 10 : question_type === 'multi' ? 4 : question_type === 'fill' ? 4 : question_type === 'fix' ? 6 : 3);
     await pool.query(
       `UPDATE question SET question_type = ?, difficulty = ?, title = ?, option_a = ?, option_b = ?,
         option_c = ?, option_d = ?, answer = ?, analysis = ?, score = ? WHERE id = ?`,
@@ -301,7 +301,7 @@ router.post('/:id/generate-ai', auth, async (req, res) => {
 
     // 保存新题目
     for (const q of result.questions) {
-      const score = q.question_type === 'code' ? 10 : q.question_type === 'multi' ? 4 : 3;
+      const score = q.question_type === 'code' ? 10 : q.question_type === 'multi' ? 4 : q.question_type === 'fill' ? 4 : q.question_type === 'fix' ? 6 : 3;
       const kp = points.find(p => p.name === q.knowledge_point);
       await pool.query(
         `INSERT INTO question (paper_id, knowledge_point_id, difficulty, question_type, 
@@ -340,9 +340,21 @@ router.post('/generate-custom', auth, async (req, res) => {
 
     const c = counts || {};
     const s = scores || {};
-    const customCounts = { single: Number(c.single) || 0, multi: Number(c.multi) || 0, code: Number(c.code) || 0 };
-    const customScores = { single: Number(s.single) || 3, multi: Number(s.multi) || 4, code: Number(s.code) || 10 };
-    if (customCounts.single + customCounts.multi + customCounts.code <= 0) {
+    const customCounts = {
+      single: Number(c.single) || 0,
+      multi: Number(c.multi) || 0,
+      code: Number(c.code) || 0,
+      fill: Number(c.fill) || 0,
+      fix: Number(c.fix) || 0
+    };
+    const customScores = {
+      single: Number(s.single) || 3,
+      multi: Number(s.multi) || 4,
+      code: Number(s.code) || 10,
+      fill: Number(s.fill) || 4,
+      fix: Number(s.fix) || 6
+    };
+    if (Object.values(customCounts).reduce((a, b) => a + b, 0) <= 0) {
       return fail(res, '题目总数必须大于 0');
     }
 

@@ -68,6 +68,8 @@
               <el-option label="单选题" value="single" />
               <el-option label="多选题" value="multi" />
               <el-option label="编程题" value="code" />
+              <el-option label="程序填空题" value="fill" />
+              <el-option label="程序改错题" value="fix" />
             </el-select>
           </el-form-item>
         </el-col>
@@ -86,7 +88,7 @@
         <el-input v-model="form.title" type="textarea" :rows="3" placeholder="请输入题目内容" />
       </el-form-item>
 
-      <template v-if="form.question_type !== 'code'">
+      <template v-if="['single', 'multi'].includes(form.question_type)">
         <el-form-item v-for="opt in ['A', 'B', 'C', 'D']" :key="opt" :label="`选项 ${opt}`">
           <el-input v-model="form[`option_${opt.toLowerCase()}`]" :placeholder="`请输入选项 ${opt}`" />
         </el-form-item>
@@ -94,7 +96,7 @@
 
       <el-form-item label="参考答案" prop="answer">
         <el-input
-          v-if="form.question_type !== 'code'"
+          v-if="['single', 'multi'].includes(form.question_type)"
           v-model="form.answer"
           :placeholder="form.question_type === 'multi' ? '多选填如 A,B' : '单选填如 A'"
         />
@@ -103,7 +105,7 @@
           v-model="form.answer"
           type="textarea"
           :rows="3"
-          placeholder="可填写参考代码或评分要点"
+          :placeholder="form.question_type === 'fill' ? '按空位顺序填写，多个空用 | 分隔' : '可填写参考代码或评分要点'"
         />
       </el-form-item>
 
@@ -168,7 +170,7 @@ const totalScore = computed(() =>
 )
 
 function typeLabel(t) {
-  return { single: '单选题', multi: '多选题', code: '编程题' }[t] || t
+  return { single: '单选题', multi: '多选题', code: '编程题', fill: '程序填空题', fix: '程序改错题' }[t] || t
 }
 function difficultyLabel(d) {
   return { simple: '简单', middle: '中等', hard: '困难' }[d] || d
@@ -222,7 +224,7 @@ function openEdit(row) {
 
 function handleTypeChange(type) {
   if (editingQuestion.value) return
-  form.score = type === 'code' ? 10 : type === 'multi' ? 4 : 3
+  form.score = type === 'code' ? 10 : type === 'multi' ? 4 : type === 'fill' ? 4 : type === 'fix' ? 6 : 3
 }
 
 async function handleSave() {

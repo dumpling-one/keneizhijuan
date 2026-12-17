@@ -230,7 +230,9 @@ function qTypeMeta(type) {
   return {
     single: { label: '单选题', type: 'primary' },
     multi: { label: '多选题', type: 'warning' },
-    code: { label: '编程题', type: 'success' }
+    code: { label: '编程题', type: 'success' },
+    fill: { label: '程序填空题', type: 'info' },
+    fix: { label: '程序改错题', type: 'info' }
   }[type] || { label: type, type: 'info' }
 }
 

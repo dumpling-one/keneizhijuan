@@ -9,3 +9,8 @@ export function submitAnswer(data) {
 export function getAnswerRecords(params) {
   return request({ url: '/answer/records', method: 'get', params })
 }
+
+// 单份答卷详情（含要点批阅结果）
+export function getAnswerRecord(id) {
+  return request({ url: `/answer/record/${id}`, method: 'get' })
+}

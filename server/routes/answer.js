@@ -7,7 +7,7 @@ const router = express.Router();
 const pool = require('../utils/db');
 const { success, fail } = require('../utils/response');
 const { auth } = require('../middleware/auth');
-const { gradePaper, generatePaper } = require('../agents/doubao');
+const { gradePaperDetailed, generatePaper } = require('../agents/doubao');
 const { awardForSubmission } = require('./badge');
 
 /**
@@ -69,8 +69,8 @@ router.post('/submit', auth, async (req, res) => {
       }))
     };
 
-    // 🔴 调用豆包试卷批阅智能体
-    const gradeResult = await gradePaper(paperForGrade, answers, null);
+    // 🔴 要点级批阅：客观题规则判分，主观题由模型逐条给出要点与错因
+    const gradeResult = await gradePaperDetailed(paperForGrade, answers);
 
     // 达标线按试卷总分折算（得分率 60%），避免非 100 分试卷永远无法达标
     const paperTotalScore = questions.reduce((sum, q) => sum + (Number(q.score) || 0), 0);
@@ -85,7 +85,8 @@ router.post('/submit', auth, async (req, res) => {
     if (redoTarget) {
       await pool.query(
         `UPDATE student_paper_record 
-         SET score = ?, student_answers = ?, ai_feedback = ?, is_pass = ?, duration_seconds = ?, submit_time = NOW()
+         SET score = ?, student_answers = ?, ai_feedback = ?, is_pass = ?, duration_seconds = ?, submit_time = NOW(),
+             review_status = 'pending', confirmed_at = NULL, confirmed_by = NULL
          WHERE id = ?`,
         [gradeResult.total_score, JSON.stringify(answers), JSON.stringify(gradeResult), isPass, durationSeconds, redoTarget.id]
       );
@@ -93,8 +94,8 @@ router.post('/submit', auth, async (req, res) => {
     } else {
       const [insert] = await pool.query(
         `INSERT INTO student_paper_record 
-           (student_id, paper_id, score, student_answers, ai_feedback, is_pass, duration_seconds) 
-         VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+           (student_id, paper_id, score, student_answers, ai_feedback, is_pass, duration_seconds, review_status) 
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'pending') RETURNING id`,
         [req.user.id, paper_id, gradeResult.total_score,
          JSON.stringify(answers), JSON.stringify(gradeResult), isPass, durationSeconds]
       );
@@ -169,6 +170,9 @@ router.post('/submit', auth, async (req, res) => {
       total_score: gradeResult.total_score,
       is_pass: isPass,
       details: gradeResult.score_details,
+      points: gradeResult.points || [],
+      review_status: 'pending',
+      graded_by: gradeResult.graded_by || 'rule',
       summary: gradeResult.summary,
       weak_points: gradeResult.weak_knowledge_points,
       next_paper: nextPaper,

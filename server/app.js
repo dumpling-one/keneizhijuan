@@ -44,6 +44,7 @@ app.use('/api/paper', require('./routes/paper'));
 app.use('/api/answer', require('./routes/answer'));
 app.use('/api/badge', require('./routes/badge').router);
 app.use('/api/review', require('./routes/review')); // 学生作答审阅（教师/leader）
+app.use('/api/reviewer', require('./routes/reviewer')); // 模拟考官复盘（学生对话 / 教师查看）
 app.use('/api/wrong', require('./routes/wrong')); // 学生错题整理
 app.use('/api', require('./routes/stats')); // 学情、权限、答疑
 app.use('/api/admin', require('./routes/admin')); // 设备与操作监控（仅 leader）

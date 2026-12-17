@@ -70,11 +70,12 @@ async function queryFailStudents(user, filters = {}) {
     JOIN "user" u ON u.id = spr.student_id
     LEFT JOIN "user" tu ON tu.id = c.teacher_id
     WHERE p.paper_type = 'pre_test' AND spr.score < 60
+      AND spr.review_status = 'confirmed'
       AND spr.id = (
         SELECT spr2.id FROM student_paper_record spr2
         JOIN paper p2 ON p2.id = spr2.paper_id
         WHERE spr2.student_id = spr.student_id AND p2.course_id = c.id
-          AND p2.paper_type = 'pre_test'
+          AND p2.paper_type = 'pre_test' AND spr2.review_status = 'confirmed'
         ORDER BY spr2.submit_time DESC, spr2.id DESC LIMIT 1
       )
       ${clause}
@@ -131,7 +132,7 @@ router.get('/stats/dashboard', auth, async (req, res) => {
       FROM student_paper_record spr
       JOIN paper p ON p.id = spr.paper_id
       JOIN course c ON c.id = p.course_id
-      WHERE p.paper_type = 'final_test' ${scope.clause}
+      WHERE p.paper_type = 'final_test' AND spr.review_status = 'confirmed' ${scope.clause}
     `, scope.params);
 
     success(res, {
@@ -163,7 +164,7 @@ router.get('/stats/trend', auth, async (req, res) => {
                CASE WHEN qs.total > 0 THEN spr.score / qs.total * 100 END
              ), 1), 0) AS avg_rate
       FROM generate_series(CURRENT_DATE - (?::int - 1), CURRENT_DATE, interval '1 day') AS d(day)
-      LEFT JOIN student_paper_record spr ON spr.submit_time::date = d.day::date
+      LEFT JOIN student_paper_record spr ON spr.submit_time::date = d.day::date AND spr.review_status = 'confirmed'
       LEFT JOIN paper p ON p.id = spr.paper_id
       LEFT JOIN (SELECT paper_id, SUM(score) AS total FROM question GROUP BY paper_id) qs
         ON qs.paper_id = p.id
@@ -245,6 +246,7 @@ router.get('/stats/class', auth, async (req, res) => {
         SELECT spr.score FROM student_paper_record spr
         JOIN paper p ON spr.paper_id = p.id
         WHERE spr.student_id = ? AND p.course_id = ? AND p.paper_type = 'pre_test'
+          AND spr.review_status = 'confirmed'
         ORDER BY spr.submit_time DESC LIMIT 1
       `, [s.id, course_id]);
       s.pre_test_score = preTest[0]?.score || null;
@@ -253,6 +255,7 @@ router.get('/stats/class', auth, async (req, res) => {
         SELECT spr.score FROM student_paper_record spr
         JOIN paper p ON spr.paper_id = p.id
         WHERE spr.student_id = ? AND p.course_id = ? AND p.paper_type = 'final_test'
+          AND spr.review_status = 'confirmed'
         ORDER BY spr.submit_time DESC LIMIT 1
       `, [s.id, course_id]);
       s.final_test_score = finalTest[0]?.score || null;
@@ -261,6 +264,7 @@ router.get('/stats/class', auth, async (req, res) => {
         SELECT spr.score FROM student_paper_record spr
         JOIN paper p ON spr.paper_id = p.id
         WHERE spr.student_id = ? AND p.course_id = ? AND p.paper_type = 'practice'
+          AND spr.review_status = 'confirmed'
         ORDER BY spr.submit_time ASC
       `, [s.id, course_id]);
       s.practice_scores = practiceScores.map(p => p.score);
@@ -273,6 +277,7 @@ router.get('/stats/class', auth, async (req, res) => {
         SELECT COUNT(*) AS cnt FROM student_paper_record spr
         JOIN paper p ON spr.paper_id = p.id
         WHERE spr.student_id = ? AND p.course_id = ? AND p.paper_type = 'daily_practice'
+          AND spr.review_status = 'confirmed'
       `, [s.id, course_id]);
       s.daily_practice_count = Number(dailyCnt[0]?.cnt || 0);
 
@@ -395,6 +400,7 @@ router.get('/stats/ranking', auth, async (req, res) => {
         JOIN paper p ON spr.paper_id = p.id
         JOIN "user" u ON spr.student_id = u.id
         WHERE p.course_id = ?
+          AND spr.review_status = 'confirmed'
     `;
     const params = [course_id];
     if (paper_type) { sql += ' AND p.paper_type = ?'; params.push(paper_type); }
@@ -471,7 +477,7 @@ router.get('/chat/conversations', auth, async (req, res) => {
     }
     await purgeExpiredChat(req.user.id);
 
-    let sql = `SELECT c.id, c.title, c.create_time, c.updated_at,
+    let sql = `SELECT c.id, c.title, c.create_time, c.updated_at, c.session_type, c.record_id,
               (SELECT COUNT(*) FROM chat_record r
                 WHERE r.conversation_id = c.id
                   AND r.create_time >= (NOW() - INTERVAL '${CHAT_RETENTION_DAYS} days')) AS message_count,

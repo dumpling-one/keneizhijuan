@@ -424,6 +424,33 @@ function mockGradePaper(paper, studentAnswers) {
         student.forEach(s => !correctSet.has(s) && (hasWrong = true));
         score = rightCount > 0 && !hasWrong ? Math.round(full / 2) : 0;
       }
+    } else if (q.question_type === 'fill') {
+      // 程序填空：按空位逐一比对，忽略空格与大小写，答对几空给几空的分
+      const norm = v => String(v || '').replace(/\s+/g, '').replace(/[；;]/g, ';').toLowerCase();
+      const blanks = String(q.answer || '').split('|').map(norm).filter(Boolean);
+      const inputs = String(ans || '').split('|').map(norm);
+      if (blanks.length > 0) {
+        let right = 0;
+        blanks.forEach((b, i) => {
+          const got = inputs[i] || '';
+          if (got && (got === b || got.includes(b) || b.includes(got))) right += 1;
+        });
+        score = Math.round((full * right / blanks.length) * 10) / 10;
+        isCorrect = right === blanks.length;
+      }
+    } else if (q.question_type === 'fix') {
+      // 程序改错：答案中的关键改动在作答中出现即得分，整体覆盖率决定得分
+      const keys = String(q.answer || '')
+        .split(/[;；\n|]/).map(s => s.trim()).filter(s => s.length >= 3);
+      if (keys.length > 0) {
+        const text = String(ans || '');
+        const hit = keys.filter(k => text.includes(k) || text.includes(k.replace(/\s+/g, ''))).length;
+        score = Math.round((full * hit / keys.length) * 10) / 10;
+        isCorrect = hit === keys.length;
+      } else {
+        score = ans && ans.length > 15 ? Math.round(full / 2) : 0;
+        isCorrect = score >= full;
+      }
     } else if (q.question_type === 'code') {
       // 编程题模拟给分
       const hasCode = ans && ans.length > 20;
@@ -470,11 +497,18 @@ async function generatePaper(knowledgePoints, difficultyConfig = {}, paperType =
   const customScores = options.scores || null;
   const customRange = options.range || '';
   const expectedCounts = customCounts || { single: 10, multi: 5, code: 5 };
-  const scoreSpec = customScores
-    ? `单选题每题${customScores.single ?? 3}分、多选题每题${customScores.multi ?? 4}分、编程题每题${customScores.code ?? 10}分`
-    : '单选题3分/题、多选题4分/题、编程题10分/题';
+
+  // 题型：单选 / 多选 / 编程 / 程序填空 / 改错，数量为 0 的题型不出题
+  const TYPE_LABEL = {
+    single: '单选题', multi: '多选题', code: '编程题', fill: '程序填空题', fix: '程序改错题'
+  };
+  const TYPE_DEFAULT_SCORE = { single: 3, multi: 4, code: 10, fill: 4, fix: 6 };
+  const activeTypes = Object.keys(TYPE_LABEL).filter(t => (Number(expectedCounts[t]) || 0) > 0);
+  const scoreSpec = `各题型每题分值：${activeTypes
+    .map(t => `${TYPE_LABEL[t]} ${customScores ? (customScores[t] ?? TYPE_DEFAULT_SCORE[t]) : TYPE_DEFAULT_SCORE[t]} 分`)
+    .join('、')}`;
   const countRule = customCounts
-    ? `严格按指定数量出题：单选题 ${expectedCounts.single} 道、多选题 ${expectedCounts.multi} 道、编程题 ${expectedCounts.code} 道；数量为 0 的题型不要出题。${scoreSpec}`
+    ? `严格按指定数量出题：${activeTypes.map(t => `${TYPE_LABEL[t]} ${Number(expectedCounts[t]) || 0} 道`).join('、')}；未列出的题型一律不出题。${scoreSpec}`
     : `严格10道单选题（3分/题）+ 5道多选题（4分/题）+ 5道Java编程题（10分/题），总分100分`;
 
   const typeNames = {
@@ -496,10 +530,13 @@ async function generatePaper(knowledgePoints, difficultyConfig = {}, paperType =
       content: `你是 Java 教育专家，负责出Java 课程${typeNames[paperType]}。
 出题规则：
 - ${countRule}
-- question_type 只能是 single / multi / code，各题型数量必须严格等于指定数量
+- question_type 只能取以下值之一：${Object.keys(TYPE_LABEL).join(' / ')}，各题型数量必须严格等于指定数量
 - difficulty 只能是 simple / middle / hard 之一
-- 单选题从ABCD中选一个正确答案；多选题选多个正确答案，用逗号分隔
-- 编程题参考答案必须放在 answer 字段，解析放在 analysis 字段，answer 不得留空
+- 单选题从ABCD中选一个正确答案；多选题选多个正确答案，用逗号分隔；这两类必须给出 option_a ~ option_d
+- 编程题、程序填空题、程序改错题不需要选项，option_a ~ option_d 留空字符串
+- 程序填空题：题干用 ___ 表示空位，可设置多个空位；answer 按空位顺序填写答案，多个空用 | 分隔，例如 "i < arr.length | i++"
+- 程序改错题：题干先给出一段存在错误的代码并说明要修改什么，answer 给出修改后的正确代码或关键修改点
+- 编程题参考答案必须放在 answer 字段，解析放在 analysis 字段，answer 不得留空；填空题、改错题的 answer 同样不得留空
 ${paperType === 'daily_practice' ? '- 编程题只要求编写资料内的表达式、变量声明、赋值或运算代码片段；资料未提及类、方法或输入输出时，禁止补全 class、main、System.out 等结构或 API' : '- 编程题要求写完整Java方法或小程序'}
 - 难度分布：简单${defaultDiff.simple*100}%、中等${defaultDiff.middle*100}%、困难${defaultDiff.hard*100}%
 - 题目内容仅限以下知识点范围，禁止超纲
@@ -528,6 +565,30 @@ ${paperType === 'daily_practice' ? `
       "option_d": "选项D",
       "answer": "正确答案(如A 或 A,B)",
       "analysis": "答案解析"
+    },
+    {
+      "question_type": "fill",
+      "difficulty": "middle",
+      "knowledge_point": "循环结构",
+      "title": "补全代码，使循环输出 1 到 10：for (int i = 1; ___ ; ___ ) { System.out.println(i); }",
+      "option_a": "",
+      "option_b": "",
+      "option_c": "",
+      "option_d": "",
+      "answer": "i <= 10 | i++",
+      "analysis": "循环条件为 i <= 10，步进为 i++"
+    },
+    {
+      "question_type": "fix",
+      "difficulty": "middle",
+      "knowledge_point": "循环结构",
+      "title": "以下代码求 1 到 10 的累加和，但存在错误，请指出并改正：int sum = 0; for (int i = 1; i <= 10; i--) { sum += i; }",
+      "option_a": "",
+      "option_b": "",
+      "option_c": "",
+      "option_d": "",
+      "answer": "把 i-- 改为 i++",
+      "analysis": "循环变量应递增，否则会死循环"
     }
   ]
 }`
@@ -614,8 +675,9 @@ function parsePaperResult(raw, knowledgePoints) {
 function trimToCounts(paper, expected) {
   if (!paper || !Array.isArray(paper.questions)) return { questions: [] };
   const out = [];
-  for (const t of ['single', 'multi', 'code']) {
+  for (const t of Object.keys(expected)) {
     const need = expected[t] || 0;
+    if (need <= 0) continue;
     out.push(...paper.questions.filter(q => q.question_type === t).slice(0, need));
   }
   return { ...paper, questions: out };
@@ -624,9 +686,9 @@ function trimToCounts(paper, expected) {
 // 校验试卷是否为固定规格：10单选 + 5多选 + 5编程
 function isValidPaper(paper, expected = { single: 10, multi: 5, code: 5 }) {
   if (!paper || !Array.isArray(paper.questions)) return false;
-  const count = { single: 0, multi: 0, code: 0 };
+  const count = { single: 0, multi: 0, code: 0, fill: 0, fix: 0 };
   paper.questions.forEach(q => { if (count[q.question_type] !== undefined) count[q.question_type]++; });
-  return ['single', 'multi', 'code'].every(t => count[t] === (expected[t] || 0));
+  return Object.keys(count).every(t => count[t] === (expected[t] || 0));
 }
 
 /**
@@ -642,14 +704,16 @@ function normalizePaper(parsed, knowledgePoints = []) {
     single: 'single', 单选: 'single', single_choice: 'single', singlechoice: 'single',
     multi: 'multi', 多选: 'multi', multiple: 'multi', multi_choice: 'multi',
     multiple_choice: 'multi', multiple_select: 'multi', multi_select: 'multi',
-    code: 'code', programming: 'code', program: 'code', 编程: 'code', 代码: 'code', code_question: 'code'
+    code: 'code', programming: 'code', program: 'code', 编程: 'code', 代码: 'code', code_question: 'code',
+    fill: 'fill', blank: 'fill', fill_blank: 'fill', fillblank: 'fill', 填空: 'fill', 程序填空: 'fill', 程序填空题: 'fill',
+    fix: 'fix', debug: 'fix', correct: 'fix', 改错: 'fix', 改错题: 'fix', 程序改错: 'fix', 程序改错题: 'fix'
   };
 
   if (!parsed || !Array.isArray(parsed.questions)) {
     return parsed;
   }
 
-  const fallbackType = { single: 'simple', multi: 'simple', code: 'middle' };
+  const fallbackType = { single: 'simple', multi: 'simple', code: 'middle', fill: 'middle', fix: 'middle' };
   parsed.questions = parsed.questions.map((q, i) => {
     const rawType = String(q.question_type || '').toLowerCase();
     const question_type = typeMap[rawType] || typeMap[String(q.question_type || '')] || 'single';
@@ -972,11 +1036,351 @@ ${draft}
     .trim();
 }
 
+/* ==================================================================
+ * 批阅可解释化：要点级批阅
+ * - 客观题（单选/多选）由规则判分，不调用模型，结果可复现
+ * - 主观题 / 编程题调用模型，逐条给出评分要点、命中状态、错因与扣分依据
+ * ================================================================== */
+
+const POINT_STATUS = ['hit', 'partial', 'miss'];
+const REVIEW_ERROR_TYPES = ['概念混淆', '条件遗漏', '语法错误', '逻辑错误', '表述不清', '未作答', '其他'];
+
+function toNumber(value, fallback = 0) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function safeParseJson(text) {
+  if (!text) return null;
+  try {
+    return JSON.parse(String(text).replace(/```json|```/g, '').trim());
+  } catch (_) {
+    return null;
+  }
+}
+
+/** 校验并归一化模型返回的要点，超出题目满分的分值会被截断 */
+function normalizePoints(rawPoints, questions) {
+  const maxById = {};
+  (questions || []).forEach(q => {
+    maxById[q.id] = toNumber(q.score, q.question_type === 'code' ? 10 : 3);
+  });
+
+  return (Array.isArray(rawPoints) ? rawPoints : [])
+    .map((p, i) => {
+      const qid = p.question_id ?? p.questionId;
+      const full = Math.max(toNumber(p.full_score ?? p.full, maxById[qid] || 3), 0.5);
+      const got = Math.min(Math.max(toNumber(p.got_score ?? p.got, 0), 0), Math.min(full, maxById[qid] || full));
+      let status = String(p.status || '').toLowerCase();
+      if (!POINT_STATUS.includes(status)) {
+        status = got >= full ? 'hit' : got > 0 ? 'partial' : 'miss';
+      }
+      let errorType = String(p.error_type || p.errorType || '').trim();
+      if (!REVIEW_ERROR_TYPES.includes(errorType)) {
+        errorType = errorType ? '其他' : (got > 0 ? '表述不清' : '概念混淆');
+      }
+      // 已命中的要点不保留错因，避免"已命中却显示错因"的矛盾展示
+      if (status === 'hit') errorType = '';
+      return {
+        question_id: qid,
+        index: i,
+        point: String(p.point || p.name || '').trim().slice(0, 200),
+        full_score: Math.round(full * 10) / 10,
+        got_score: Math.round(got * 10) / 10,
+        status,
+        comment: String(p.comment || p.reason || '').trim().slice(0, 300),
+        error_type: errorType
+      };
+    })
+    .filter(p => p.question_id != null && p.point);
+}
+
+/** 客观题要点兜底：按规则给出稳定、可复现的要点 */
+function rulePointForQuestion(q, gotScore, fullScore) {
+  const status = gotScore >= fullScore ? 'hit' : gotScore > 0 ? 'partial' : 'miss';
+  const isObjective = ['single', 'multi'].includes(q.question_type);
+  const point = isObjective
+    ? `选出正确选项：${q.answer || '见参考答案'}`
+    : `按评分要点完成作答（满分 ${fullScore} 分）`;
+  return {
+    question_id: q.id,
+    index: 0,
+    point,
+    full_score: fullScore,
+    got_score: gotScore,
+    status,
+    comment: status === 'hit'
+      ? '答案与标准答案一致'
+      : status === 'partial'
+        ? '部分正确，仍存在缺漏'
+        : '答案与标准答案不一致，需重点复习',
+    error_type: status === 'hit' ? '' : (isObjective ? '概念混淆' : '表述不清')
+  };
+}
+
+/**
+ * 要点级批阅：返回 score_details（逐题得分）+ points（逐条要点）
+ * 与 gradePaper 的返回结构兼容，额外提供 points / graded_by
+ */
+async function gradePaperDetailed(paper, studentAnswers) {
+  const questions = paper?.questions || [];
+  const baseline = mockGradePaper(paper, studentAnswers);
+  const baselineById = {};
+  baseline.score_details.forEach(d => { baselineById[d.question_id] = d; });
+
+  const subjective = questions.filter(q => !['single', 'multi'].includes(q.question_type));
+  let aiPoints = [];
+  let summary = baseline.summary;
+  let weakPoints = baseline.weak_knowledge_points || [];
+  let usedAI = false;
+
+  if (subjective.length > 0) {
+    const ask = subjective.map(q => ({
+      question_id: q.id,
+      title: q.title,
+      score: toNumber(q.score, 10),
+      reference_answer: q.answer || '',
+      analysis: q.analysis || '',
+      student_answer: studentAnswers[q.id] ?? studentAnswers[String(q.id)] ?? ''
+    }));
+
+    const prompt = `你是 Java 课程的批阅专家。请对下列主观题 / 编程题逐条给出评分要点判断。
+
+【题目与学生作答】
+${JSON.stringify(ask, null, 2)}
+
+【要求】
+1. 每题拆成 2-4 条可核验的评分要点，要点分之和不超过该题满分。
+2. 每条要点给出命中状态：hit（完全命中）、partial（部分命中）、miss（未命中）。
+3. 未完全命中的要点必须给出错因，错因只能取：概念混淆、条件遗漏、语法错误、逻辑错误、表述不清、未作答、其他。
+4. 语言简洁，直接说明判断依据，不要重复题目内容。
+5. 只输出 JSON，不要任何额外文字。
+
+【输出格式】
+{
+  "points": [
+    {"question_id": 1, "point": "要点描述", "full_score": 5, "got_score": 3, "status": "partial", "comment": "判断依据", "error_type": "条件遗漏"}
+  ],
+  "summary": "总体评价，80 字以内",
+  "weak_knowledge_points": ["薄弱知识点"]
+}`;
+
+    const content = await callModel([
+      { role: 'system', content: '你是严格、可解释的 Java 课程批阅专家，只输出 JSON。' },
+      { role: 'user', content: prompt }
+    ], 0.2, 3072);
+
+    const parsed = safeParseJson(content);
+    if (parsed && Array.isArray(parsed.points) && parsed.points.length > 0) {
+      aiPoints = normalizePoints(parsed.points, questions);
+      usedAI = aiPoints.length > 0;
+      if (parsed.summary) summary = String(parsed.summary).slice(0, 400);
+      if (Array.isArray(parsed.weak_knowledge_points) && parsed.weak_knowledge_points.length) {
+        weakPoints = parsed.weak_knowledge_points
+          .map(w => String(w).trim()).filter(Boolean).slice(0, 8);
+      }
+    }
+  }
+
+  // 主观题得分以要点合计为准（不超过该题满分）；客观题始终用规则分
+  const scoreDetails = questions.map(q => {
+    const base = baselineById[q.id] || { question_id: q.id, score: 0, max_score: toNumber(q.score, 3) };
+    const full = toNumber(q.score, base.max_score);
+    if (['single', 'multi'].includes(q.question_type)) return base;
+
+    const own = aiPoints.filter(p => Number(p.question_id) === Number(q.id));
+    if (own.length === 0) return base;
+    const sum = own.reduce((acc, p) => acc + toNumber(p.got_score), 0);
+    const score = Math.min(Math.round(sum * 10) / 10, full);
+    return {
+      ...base,
+      score,
+      max_score: full,
+      is_correct: score >= full,
+      analysis: base.analysis,
+      code_feedback: q.question_type === 'code' ? base.code_feedback : null
+    };
+  });
+
+  // 补齐未被模型覆盖的要点，保证每道题都有要点可展示
+  const points = [];
+  questions.forEach(q => {
+    const detail = scoreDetails.find(d => Number(d.question_id) === Number(q.id));
+    const own = aiPoints.filter(p => Number(p.question_id) === Number(q.id));
+    if (own.length > 0) {
+      points.push(...own);
+    } else {
+      points.push(rulePointForQuestion(q, toNumber(detail?.score), toNumber(q.score, 3)));
+    }
+  });
+
+  const totalScore = Math.round(scoreDetails.reduce((acc, d) => acc + toNumber(d.score), 0) * 10) / 10;
+
+  return {
+    ...baseline,
+    total_score: totalScore,
+    score_details: scoreDetails,
+    points,
+    summary,
+    weak_knowledge_points: weakPoints,
+    graded_by: usedAI ? 'rule+ai' : 'rule'
+  };
+}
+
+/* ==================================================================
+ * 模拟考官复盘：首轮追问、逐轮判断、掌握度小结
+ * ================================================================== */
+
+const JUDGEMENTS = ['solid', 'partial', 'none'];
+
+/** 题目摘要：供考官提问与判断使用，包含题干、选项、作答、正确答案与解析 */
+function topicBrief(t) {
+  if (!t) return '';
+  const typeLabel = t.type === 'code' ? '编程题' : t.type === 'multi' ? '多选题' : '单选题';
+  const opts = (t.options || []).map((o, i) => `${'ABCD'[i]}. ${o}`).join('  ');
+  return [
+    `第 ${t.no} 题（${typeLabel}）：${t.title}`,
+    opts ? `选项：${opts}` : '',
+    `学生作答：${t.student_answer || '未作答'}`,
+    `正确答案：${t.correct_answer || '—'}`,
+    t.analysis ? `参考答案与解析：${t.analysis}` : '',
+    t.knowledge_point ? `关联知识点：${t.knowledge_point}` : ''
+  ].filter(Boolean).join('\n');
+}
+
+function fallbackReviewerQuestion(context) {
+  const t = context.topic;
+  if (!t) return { question: '我们开始复盘，请说说你这次做题的整体思路。' };
+  if (t.type === 'code') {
+    return { question: `第 ${t.no} 题你的代码是按什么思路写的？能说说关键步骤吗？` };
+  }
+  return { question: `第 ${t.no} 题你选的是「${t.student_answer || '未作答'}」，能说说你为什么选它吗？` };
+}
+
+function fallbackReviewerTurn(context) {
+  const t = context.topic || {};
+  const answer = String(context.answer || '').trim();
+  const round = toNumber(context.round, 1);
+  const solid = answer.length >= 30;
+  const partial = answer.length >= 10;
+  const judgement = solid ? 'solid' : partial ? 'partial' : 'none';
+  return {
+    judgement,
+    feedback: solid
+      ? '思路与这道题的关键依据一致。'
+      : partial
+        ? '说到了一部分，但关键依据还没讲清。'
+        : '回答太简略，看不出解题思路。',
+    explanation: t.analysis || '',
+    topic_done: solid || round >= 2,
+    next_question: '',
+    done: false,
+    conclusion: null
+  };
+}
+
+/** 首轮追问：就某一具体题目提问，验证学生是否真的会做 */
+async function generateReviewerOpening(context) {
+  const t = context.topic;
+  if (!t) return fallbackReviewerQuestion(context);
+
+  const prompt = `你是模拟考官，正在逐题复盘一场考试。当前要复盘的题目是：
+
+${topicBrief(t)}
+
+请提出第一个问题，要求：
+1. 只针对这一道题，问学生"为什么这样选"或"解题思路是什么"，不要涉及其他题目。
+2. 如果学生答对了，点明他选的选项，请他说明理由，用来判断是真懂还是蒙对。
+3. "学生作答"就是学生唯一的选择（可能是一个字母，也可能是一段代码或文字），只能围绕这一个作答提问；除非学生作答本身包含多个字母，否则绝不能出现"你选了 A 和 B""A 和 B 的区别"这类说法。
+4. 不要编造题目以外的信息，不要直接给出正确答案，不要问课程层面的泛泛问题（例如两门课的区别）。
+5. 语气像老师当面提问，简洁口语化，50 字以内。
+6. 只输出 JSON：{"question":"问题"}`;
+
+  const content = await callModel([
+    { role: 'system', content: '你是严谨但友善的高校课程考官，只输出 JSON。' },
+    { role: 'user', content: prompt }
+  ], 0.4, 600);
+
+  const parsed = safeParseJson(content);
+  if (parsed && parsed.question) {
+    return { question: String(parsed.question).slice(0, 300) };
+  }
+  return fallbackReviewerQuestion(context);
+}
+
+/**
+ * 单轮判断：真懂 / 半懂 / 未懂，并决定是否继续追问或直接小结
+ */
+async function judgeReviewerTurn(context) {
+  const t = context.topic || {};
+  const history = (context.history || []).slice(-6)
+    .map(h => `${h.role === 'assistant' ? '考官' : '学生'}：${h.content}`)
+    .join('\n');
+  const round = toNumber(context.round, 1);
+  const maxRound = toNumber(context.max_round, 6);
+
+  const prompt = `你是一名高校课程考官，正在逐题复盘考试。当前题目：
+
+${topicBrief(t)}
+
+【本题已进行的对话】
+${history || '（暂无）'}
+
+【学生本轮回答】
+${context.answer || '（空）'}
+
+【判断要求】
+1. 判断学生对这道题是真懂 solid、半懂 partial 还是未懂 none。
+2. 只要学生说出的关键理由与解析意思相近就算真懂，不要求措辞一致；只重复选项、答非所问、含糊其辞算未懂。
+3. feedback 用一两句话点评，点明是否抓住了关键依据，50 字以内。
+4. explanation 给出本题解析：讲清正确选项为什么对、其他选项为什么错，100 字以内，意思到即可。
+5. topic_done：真懂或本题已问到第 ${round} 轮时结束本题；否则为 false。
+6. 本题结束且还有下一题时，next_question 必须直接针对"下一题信息"里那道题的题干和学生的作答来问（例如"第 2 题你选的是 X，能说说为什么吗"），禁止问课程层面的泛泛问题或跨题比较。
+7. done 表示整场复盘是否结束：题目全部复盘完，或总轮次达到 ${maxRound} 时为 true。
+8. done 为 true 时必须给出 conclusion，小结已掌握与待巩固的内容。
+9. 只输出 JSON。
+
+【下一题信息】
+${context.next_topic ? topicBrief(context.next_topic) : '（没有下一题）'}
+
+【输出格式】
+{"judgement":"solid|partial|none","feedback":"本轮点评","explanation":"本题解析","topic_done":true,"next_question":"","done":false,"conclusion":{"mastered":["已掌握"],"to_improve":["待巩固"],"next_steps":["下一步建议"]}}`;
+
+  const content = await callModel([
+    { role: 'system', content: '你是严格的高校课程考官，只输出 JSON。' },
+    { role: 'user', content: prompt }
+  ], 0.3, 1200);
+
+  const parsed = safeParseJson(content);
+  if (parsed && JUDGEMENTS.includes(String(parsed.judgement))) {
+    const conclusion = parsed.conclusion && typeof parsed.conclusion === 'object' ? parsed.conclusion : null;
+    return {
+      judgement: parsed.judgement,
+      feedback: String(parsed.feedback || '').slice(0, 300),
+      explanation: String(parsed.explanation || '').slice(0, 400),
+      topic_done: !!parsed.topic_done,
+      next_question: String(parsed.next_question || '').slice(0, 300),
+      done: !!parsed.done,
+      conclusion: conclusion
+        ? {
+            mastered: Array.isArray(conclusion.mastered) ? conclusion.mastered.map(String).slice(0, 6) : [],
+            to_improve: Array.isArray(conclusion.to_improve) ? conclusion.to_improve.map(String).slice(0, 6) : [],
+            next_steps: Array.isArray(conclusion.next_steps) ? conclusion.next_steps.map(String).slice(0, 6) : []
+          }
+        : null
+    };
+  }
+  return fallbackReviewerTurn(context);
+}
+
 module.exports = {
   parseDocument,        // 智能体1：文档解析
   generateKnowledgeTree,       // 智能体8：课程知识点结构生成
   generateKnowledgeExplanation,// 智能体9：单知识点解析生成
   gradePaper,           // 智能体2：试卷批阅
+  gradePaperDetailed,   // 智能体2-扩展：要点级批阅（客观题规则 + 主观题模型）
+  generateReviewerOpening, // 智能体10：模拟考官首轮追问
+  judgeReviewerTurn,       // 智能体10-扩展：逐轮判断与小结
   generatePaper,        // 智能体3：变式出题
   answerQuestion,       // 智能体4：答疑
   extractQuestions,     // 智能体5：题目提取

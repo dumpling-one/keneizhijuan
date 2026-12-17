@@ -112,7 +112,7 @@
           </el-button>
         </div>
         <div class="q-title">{{ q.title }}</div>
-        <div v-if="q.question_type !== 'code'" class="q-options">
+        <div v-if="['single', 'multi'].includes(q.question_type)" class="q-options">
           <div v-for="opt in ['a','b','c','d']" :key="opt" v-show="q[`option_${opt}`]">
             <b>{{ opt.toUpperCase() }}.</b> {{ q[`option_${opt}`] }}
           </div>
@@ -129,6 +129,8 @@
                   <el-option label="单选题" value="single" />
                   <el-option label="多选题" value="multi" />
                   <el-option label="编程题" value="code" />
+                  <el-option label="程序填空题" value="fill" />
+                  <el-option label="程序改错题" value="fix" />
                 </el-select>
               </el-form-item>
             </el-col>
@@ -150,7 +152,7 @@
           <el-form-item label="题干">
             <el-input v-model="q.title" type="textarea" :rows="2" />
           </el-form-item>
-          <template v-if="q.question_type !== 'code'">
+          <template v-if="['single', 'multi'].includes(q.question_type)">
             <el-row :gutter="10">
               <el-col v-for="opt in ['a','b','c','d']" :key="opt" :span="12">
                 <el-form-item :label="`选项 ${opt.toUpperCase()}`">
@@ -163,7 +165,12 @@
             </el-form-item>
           </template>
           <el-form-item v-else label="答案">
-            <el-input v-model="q.answer" type="textarea" :rows="3" placeholder="参考代码或评分要点" />
+            <el-input
+              v-model="q.answer"
+              type="textarea"
+              :rows="3"
+              :placeholder="q.question_type === 'fill' ? '按空位顺序填写，多个空用 | 分隔' : '参考代码或评分要点'"
+            />
           </el-form-item>
           <el-form-item label="解析">
             <el-input v-model="q.analysis" type="textarea" :rows="2" />
@@ -249,7 +256,9 @@ const emit = defineEmits(['update:modelValue', 'created'])
 const typeRows = [
   { label: '单选题', value: 'single' },
   { label: '多选题', value: 'multi' },
-  { label: '编程题', value: 'code' }
+  { label: '编程题', value: 'code' },
+  { label: '程序填空题', value: 'fill' },
+  { label: '程序改错题', value: 'fix' }
 ]
 
 const step = ref('mode') // mode | manual | ai | preview | schedule
@@ -272,8 +281,8 @@ const manualRules = {
 }
 
 const aiForm = reactive({ course_id: null, title: '', range: '' })
-const counts = reactive({ single: 10, multi: 5, code: 5 })
-const scores = reactive({ single: 3, multi: 4, code: 10 })
+const counts = reactive({ single: 10, multi: 5, code: 5, fill: 0, fix: 0 })
+const scores = reactive({ single: 3, multi: 4, code: 10, fill: 4, fix: 6 })
 const aiRules = {
   course_id: [{ required: true, message: '请选择课程', trigger: 'change' }],
   title: [{ required: true, message: '请输入试卷标题', trigger: 'blur' }],
@@ -303,7 +312,7 @@ function tabTypeColor(t) {
   return { pre_test: 'info', practice: 'warning', final_test: 'danger' }[t] || 'primary'
 }
 function typeLabel(t) {
-  return { single: '单选题', multi: '多选题', code: '编程题' }[t] || t
+  return { single: '单选题', multi: '多选题', code: '编程题', fill: '程序填空题', fix: '程序改错题' }[t] || t
 }
 function typeTagColor(t) {
   return { single: '', multi: 'success', code: 'warning' }[t] || ''
@@ -335,8 +344,8 @@ function reset() {
   aiForm.course_id = props.courses[0]?.id || null
   aiForm.title = defaultTitle()
   aiForm.range = ''
-  counts.single = 10; counts.multi = 5; counts.code = 5
-  scores.single = 3; scores.multi = 4; scores.code = 10
+  counts.single = 10; counts.multi = 5; counts.code = 5; counts.fill = 0; counts.fix = 0
+  scores.single = 3; scores.multi = 4; scores.code = 10; scores.fill = 4; scores.fix = 6
   manualUploadRef.value?.clearFiles()
 }
 
@@ -435,8 +444,8 @@ async function doAI() {
       paper_type: props.activeType,
       title: aiForm.title,
       range: aiForm.range,
-      counts: { single: counts.single, multi: counts.multi, code: counts.code },
-      scores: { single: scores.single, multi: scores.multi, code: scores.code }
+      counts: { single: counts.single, multi: counts.multi, code: counts.code, fill: counts.fill, fix: counts.fix },
+      scores: { single: scores.single, multi: scores.multi, code: scores.code, fill: scores.fill, fix: scores.fix }
     })
     paperId.value = res?.paper_id
     questions.value = (res?.questions || []).map(normalizeQuestion)

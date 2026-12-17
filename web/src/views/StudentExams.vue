@@ -435,11 +435,19 @@
               </el-checkbox-group>
 
               <el-input
+                v-else-if="q.question_type === 'fill'"
+                v-model="answers[q.id]"
+                placeholder="请填写空缺内容；有多个空时按顺序用 | 分隔"
+                class="code-input"
+                :disabled="traceMode"
+              />
+
+              <el-input
                 v-else
                 v-model="answers[q.id]"
                 type="textarea"
                 :rows="6"
-                placeholder="请输入作答内容"
+                :placeholder="q.question_type === 'fix' ? '请指出错误并写出修改后的正确代码' : '请输入作答内容'"
                 class="code-input"
                 :disabled="traceMode"
               />
@@ -549,7 +557,7 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="resultVisible" title="AI 批阅结果" width="560px">
+    <el-dialog v-model="resultVisible" title="AI 批阅结果" width="720px">
       <div v-if="result" class="result-box">
         <div class="result-score" :class="{ pass: result.is_pass }">
           {{ result.total_score }}<span>分</span>
@@ -576,6 +584,27 @@
           title="得分率未达到 60%，暂未解锁终结性考试"
           description="请继续完成 AI 定向补练，得分率达到 60% 后即可解锁。"
         />
+        <div v-if="result.points?.length" class="result-points">
+          <div class="rp-title">
+            评分要点
+            <span class="rp-sum">
+              命中 {{ result.points.filter(p => p.status === 'hit').length }} / {{ result.points.length }} 条
+            </span>
+          </div>
+          <div v-for="(p, i) in result.points" :key="i" :class="['rp-row', p.status]">
+            <span class="rp-dot"></span>
+            <div class="rp-main">
+              <div class="rp-text">{{ p.point }}</div>
+              <div class="rp-meta">
+                <span class="rp-status">{{ p.status === 'hit' ? '已命中' : p.status === 'partial' ? '部分命中' : '未命中' }}</span>
+                <span v-if="p.status !== 'hit' && p.error_type"> · 错因：{{ p.error_type }}</span>
+                <span v-if="p.comment"> · {{ p.comment }}</span>
+              </div>
+            </div>
+            <span class="rp-score">{{ p.got_score }}/{{ p.full_score }}</span>
+          </div>
+        </div>
+
         <div v-if="result.weak_points?.length" class="weak-points">
           薄弱知识点：{{ result.weak_points.join('、') }}
         </div>
@@ -603,10 +632,21 @@
         </div>
       </div>
       <template #footer>
+        <el-button
+          type="warning"
+          plain
+          @click="openReviewer"
+        >进入 AI 考官复盘</el-button>
         <el-button v-if="result?.is_pass" type="success" @click="goFinalAfterResult">前往终结考试</el-button>
         <el-button type="primary" @click="resultVisible = false">知道了</el-button>
       </template>
     </el-dialog>
+
+    <ReviewerChat
+      v-model="reviewerVisible"
+      :record-id="result?.record_id"
+      :paper-title="currentPaper?.title || ''"
+    />
   </div>
 </template>
 
@@ -619,6 +659,7 @@ import {
 } from '@element-plus/icons-vue'
 import { getPaperList, getPaperDetail, generateDailyPractice } from '@/api/paper'
 import { submitAnswer, getAnswerRecords } from '@/api/answer'
+import ReviewerChat from '@/components/ReviewerChat.vue'
 import { getFinalExamPermission } from '@/api/stats'
 import { useUserStore } from '@/stores/user'
 import {
@@ -686,6 +727,15 @@ const timeUpSoon = computed(() => isTimeLimited.value && remainingSeconds.value 
 
 const resultVisible = ref(false)
 const result = ref(null)
+
+// AI 考官复盘
+const reviewerVisible = ref(false)
+const hasMissedPoint = computed(() =>
+  (result.value?.points || []).some(p => p.status !== 'hit')
+)
+function openReviewer() {
+  reviewerVisible.value = true
+}
 
 // 正式考试（摸底 / 终结）提交前禁止退出、关闭
 const lockedExam = computed(() =>
@@ -949,7 +999,7 @@ onBeforeUnmount(() => {
 })
 
 function typeLabel(type) {
-  return { single: '单选题', multi: '多选题', code: '编程题' }[type] || type
+  return { single: '单选题', multi: '多选题', code: '编程题', fill: '程序填空题', fix: '程序改错题' }[type] || type
 }
 
 // 格式化后端返回的时间，避免直接显示 ISO 字符串
@@ -2958,5 +3008,75 @@ onMounted(loadStudentCourses)
   padding: 12px 24px 20px;
   border-top: none;
   background: #ffffff;
+}
+
+/* 成绩页的评分要点 */
+.result-points {
+  margin: 14px 0 6px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #f7fafd;
+  border: 1px solid #e3ecf5;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.rp-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: #1c3d63;
+  margin-bottom: 10px;
+}
+.rp-sum {
+  font-size: 12px;
+  font-weight: 500;
+  color: #8ba3bd;
+}
+.rp-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: #fff;
+  border-left: 3px solid #ccd8e5;
+}
+.rp-row + .rp-row {
+  margin-top: 8px;
+}
+.rp-row.hit { border-left-color: #67c23a; }
+.rp-row.partial { border-left-color: #e6a23c; }
+.rp-row.miss { border-left-color: #f56c6c; }
+.rp-dot {
+  width: 7px;
+  height: 7px;
+  margin-top: 7px;
+  border-radius: 50%;
+  background: #c7d3e0;
+  flex: none;
+}
+.rp-row.hit .rp-dot { background: #67c23a; }
+.rp-row.partial .rp-dot { background: #e6a23c; }
+.rp-row.miss .rp-dot { background: #f56c6c; }
+.rp-main { flex: 1; min-width: 0; }
+.rp-text {
+  font-size: 13.5px;
+  color: #22354a;
+  line-height: 1.6;
+}
+.rp-meta {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #8ba3bd;
+  line-height: 1.6;
+}
+.rp-status { color: #55708c; }
+.rp-score {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #2f6fd0;
 }
 </style>

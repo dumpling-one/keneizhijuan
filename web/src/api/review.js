@@ -39,3 +39,23 @@ export function adjustQuestionScore(recordId, data) {
 export function deleteReviewPaper(paperId) {
   return request({ url: `/review/paper/${paperId}`, method: 'delete' })
 }
+
+// 保存要点核对结果（教师逐条改分）
+export function saveReviewPoints(recordId, points) {
+  return request({ url: `/review/record/${recordId}/points`, method: 'put', data: { points } })
+}
+
+// 确认入库：计入统计与徽章、考试资格
+export function confirmReview(recordId) {
+  return request({ url: `/review/record/${recordId}/confirm`, method: 'post' })
+}
+
+// 让 AI 重新生成要点批阅结果
+export function regenerateReviewPoints(recordId) {
+  return request({ url: `/review/record/${recordId}/ai-review`, method: 'post' })
+}
+
+// 查看该答卷下的学生 AI 考官复盘记录
+export function getReviewerSessions(recordId) {
+  return request({ url: `/review/record/${recordId}/reviewer-sessions`, method: 'get' })
+}

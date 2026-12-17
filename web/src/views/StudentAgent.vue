@@ -30,7 +30,10 @@
               @click="openConversation(c)"
             >
               <div class="conv-main">
-                <div class="conv-title">{{ c.title }}</div>
+                <div class="conv-title">
+                  {{ c.title }}
+                  <span v-if="c.session_type === 'reviewer'" class="conv-badge">复盘</span>
+                </div>
                 <div class="conv-meta">{{ friendlyTime(c.updated_at) }} · {{ c.message_count }} 条</div>
               </div>
               <button class="conv-del" type="button" title="删除对话" @click.stop="removeConversation(c)">
@@ -254,6 +257,7 @@ const quickQuestions = [
 ]
 
 const groupedConversations = computed(() => {
+  const reviewer = []
   const today = []
   const yesterday = []
   const week = []
@@ -262,6 +266,11 @@ const groupedConversations = computed(() => {
   const yesterdayStart = todayStart - 86400000
 
   conversations.value.forEach(c => {
+    // 考官复盘会话单独归为一类，便于回看
+    if (c.session_type === 'reviewer') {
+      reviewer.push(c)
+      return
+    }
     const ts = new Date(c.updated_at).getTime()
     if (Number.isNaN(ts)) return
     if (ts >= todayStart) today.push(c)
@@ -270,6 +279,7 @@ const groupedConversations = computed(() => {
   })
 
   return [
+    { label: '考官复盘', items: reviewer },
     { label: '今天', items: today },
     { label: '昨天', items: yesterday },
     { label: '近 7 天', items: week }
@@ -742,6 +752,18 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.conv-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  line-height: 16px;
+  color: #ffe2b0;
+  background: rgba(255, 184, 77, 0.18);
+  border: 1px solid rgba(255, 184, 77, 0.35);
+  vertical-align: middle;
 }
 
 .conv-meta {

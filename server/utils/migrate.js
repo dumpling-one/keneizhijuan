@@ -42,7 +42,61 @@ async function runMigrations() {
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_oplog_user ON operation_log (user_id, created_at DESC)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_oplog_created ON operation_log (created_at DESC)`);
 
-    console.log('✅ 数据库迁移完成（operation_log / user 活跃字段）');
+    // ===== 批阅可解释化：答卷增加确认状态；要点结构存放在 ai_feedback.points =====
+    await pool.query(`ALTER TABLE student_paper_record ADD COLUMN IF NOT EXISTS review_status VARCHAR(20) DEFAULT 'pending'`);
+    await pool.query(`ALTER TABLE student_paper_record ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMP`);
+    await pool.query(`ALTER TABLE student_paper_record ADD COLUMN IF NOT EXISTS confirmed_by INTEGER`);
+
+    // ===== 模拟考官复盘：会话区分类型并关联答卷 =====
+    await pool.query(`ALTER TABLE chat_conversation ADD COLUMN IF NOT EXISTS session_type VARCHAR(20) DEFAULT 'qa'`);
+    await pool.query(`ALTER TABLE chat_conversation ADD COLUMN IF NOT EXISTS record_id INTEGER`);
+    await pool.query(`ALTER TABLE chat_conversation ADD COLUMN IF NOT EXISTS conclusion TEXT`);
+    await pool.query(`ALTER TABLE chat_record ADD COLUMN IF NOT EXISTS judgement VARCHAR(20)`);
+    await pool.query(`ALTER TABLE chat_record ADD COLUMN IF NOT EXISTS round_no INTEGER DEFAULT 0`);
+    // 逐题复盘：记录当前进行到第几题、每条消息属于哪一题
+    await pool.query(`ALTER TABLE chat_conversation ADD COLUMN IF NOT EXISTS current_topic INTEGER DEFAULT 0`);
+    await pool.query(`ALTER TABLE chat_record ADD COLUMN IF NOT EXISTS topic_index INTEGER DEFAULT 0`);
+
+    // ===== 新增题型：程序填空（fill）与程序改错（fix），需放宽 question_type 的检查约束 =====
+    await pool.query(`ALTER TABLE question DROP CONSTRAINT IF EXISTS question_question_type_check`);
+    await pool.query(`DO $$
+      DECLARE c record;
+      BEGIN
+        FOR c IN
+          SELECT conname FROM pg_constraint
+          WHERE conrelid = 'question'::regclass AND contype = 'c'
+            AND pg_get_constraintdef(oid) LIKE '%question_type%'
+        LOOP
+          EXECUTE format('ALTER TABLE question DROP CONSTRAINT %I', c.conname);
+        END LOOP;
+      END $$`);
+    await pool.query(`ALTER TABLE question ADD CONSTRAINT question_question_type_check
+      CHECK (question_type IN ('single', 'multi', 'code', 'fill', 'fix'))`);
+    await pool.query(`CREATE INDEX IF NOT EXISTS idx_chat_conv_record ON chat_conversation (record_id)`);
+
+    // ===== 存量答卷视为已确认，避免上线后历史成绩从统计中消失（仅执行一次）=====
+    await pool.query(`CREATE TABLE IF NOT EXISTS system_config (
+      config_key VARCHAR(64) PRIMARY KEY,
+      config_value TEXT NOT NULL,
+      update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )`);
+    const [flag] = await pool.query(
+      `SELECT config_value FROM system_config WHERE config_key = 'migration_review_confirm_v1'`
+    );
+    if (!flag.length) {
+      await pool.query(
+        `UPDATE student_paper_record
+         SET review_status = 'confirmed', confirmed_at = submit_time
+         WHERE review_status IS NULL OR review_status = 'pending'`
+      );
+      await pool.query(
+        `INSERT INTO system_config (config_key, config_value) VALUES ('migration_review_confirm_v1', 'done')
+         ON CONFLICT (config_key) DO NOTHING`
+      );
+      console.log('✅ 存量答卷已标记为已确认批次');
+    }
+
+    console.log('✅ 数据库迁移完成（operation_log / user 活跃字段 / 批阅要点 / 考官复盘）');
   } catch (err) {
     console.error('❌ 数据库迁移失败:', err.message);
   }

@@ -137,6 +137,7 @@ router.get('/records', async (req, res) => {
 
     let sql = `
       SELECT spr.id AS record_id, spr.student_id, spr.score, spr.is_pass, spr.submit_time,
+             spr.review_status, spr.confirmed_at,
              p.id AS paper_id, p.title AS paper_title, p.paper_type,
              u.name AS student_name, u.account AS student_account, u.class_name
       FROM student_paper_record spr
@@ -280,6 +281,7 @@ router.get('/record/:id', async (req, res) => {
     let aiFeedback = null;
     try { aiFeedback = JSON.parse(record.ai_feedback || 'null'); } catch (_) {}
     const scoreDetails = (aiFeedback && aiFeedback.score_details) || [];
+    const allPoints = Array.isArray(aiFeedback?.points) ? aiFeedback.points : [];
 
     const merged = questions.map((q, idx) => ({
       id: q.id,
@@ -294,8 +296,15 @@ router.get('/record/:id', async (req, res) => {
       // AI 批阅的逐题结果（若有）
       got_score: scoreDetails[idx]?.score ?? null,
       is_correct: scoreDetails[idx]?.is_correct ?? null,
-      feedback: scoreDetails[idx]?.comment || scoreDetails[idx]?.feedback || ''
+      feedback: scoreDetails[idx]?.comment || scoreDetails[idx]?.feedback || '',
+      // 要点清单：教师端按条核对、修改，学生端按条展示
+      points: allPoints.filter(p => Number(p.question_id) === Number(q.id))
     }));
+
+    const pointStats = { hit: 0, partial: 0, miss: 0 };
+    allPoints.forEach(p => {
+      if (pointStats[p.status] !== undefined) pointStats[p.status] += 1;
+    });
 
     success(res, {
       record: {
@@ -305,7 +314,9 @@ router.get('/record/:id', async (req, res) => {
         submit_time: record.submit_time,
         student_name: record.student_name,
         student_account: record.student_account,
-        class_name: record.class_name
+        class_name: record.class_name,
+        review_status: record.review_status || 'pending',
+        confirmed_at: record.confirmed_at || null
       },
       paper: {
         id: record.paper_id,
@@ -314,6 +325,9 @@ router.get('/record/:id', async (req, res) => {
         course_id: record.course_id
       },
       questions: merged,
+      points: allPoints,
+      point_stats: pointStats,
+      graded_by: aiFeedback?.graded_by || 'rule',
       summary: aiFeedback?.summary || '',
       weak_points: aiFeedback?.weak_knowledge_points || []
     });
@@ -488,6 +502,279 @@ router.delete('/paper/:paperId', auth, async (req, res) => {
   } catch (err) {
     console.error(err);
     fail(res, '彻底删除失败');
+  }
+});
+
+/** 按要点重算逐题得分与总分：每题得分 = 该题要点得分之和（不超过该题满分） */
+function recomputeByPoints(questions, baseDetails, points) {
+  const details = questions.map((q, i) => {
+    const full = Number(q.score) || 0;
+    const own = points.filter(p => Number(p.question_id) === Number(q.id));
+    const sum = own.reduce((acc, p) => acc + (Number(p.got_score) || 0), 0);
+    const score = Math.max(0, Math.min(Math.round(sum * 10) / 10, full));
+    return {
+      ...(baseDetails[i] || {}),
+      question_id: q.id,
+      question_type: q.question_type,
+      max_score: full,
+      score,
+      is_correct: score >= full
+    };
+  });
+  const total = Math.round(details.reduce((acc, d) => acc + (Number(d.score) || 0), 0) * 10) / 10;
+  return { details, total };
+}
+
+/**
+ * PUT /api/review/record/:id/points
+ * 教师核对要点后保存：可逐条修改得分与命中状态，系统按要点重算题目得分与总分
+ * body: { points: [{ question_id, index, got_score, status }] }
+ */
+router.put('/record/:id/points', async (req, res) => {
+  const recordId = req.params.id;
+  const input = Array.isArray(req.body?.points) ? req.body.points : null;
+  if (!input) return fail(res, '参数不完整');
+
+  try {
+    const [records] = await pool.query(
+      `SELECT spr.*, p.paper_type, p.course_id
+       FROM student_paper_record spr JOIN paper p ON spr.paper_id = p.id
+       WHERE spr.id = ?`,
+      [recordId]
+    );
+    if (records.length === 0) return fail(res, '作答记录不存在');
+    const rec = records[0];
+    if (!(await canAccessCourse(req.user, rec.course_id))) return fail(res, '无权限', 403);
+
+    const [questions] = await pool.query('SELECT * FROM question WHERE paper_id = ? ORDER BY id', [rec.paper_id]);
+    const maxById = {};
+    questions.forEach(q => { maxById[q.id] = Number(q.score) || 0; });
+
+    let feedback = {};
+    try { feedback = JSON.parse(rec.ai_feedback || '{}') || {}; } catch (_) { feedback = {}; }
+    const oldPoints = Array.isArray(feedback.points) ? feedback.points : [];
+
+    const points = oldPoints.map(p => {
+      const incoming = input.find(x =>
+        Number(x.question_id) === Number(p.question_id) && Number(x.index) === Number(p.index)
+      );
+      if (!incoming) return p;
+      const full = Math.min(Number(p.full_score) || maxById[p.question_id] || 0, maxById[p.question_id] || 0);
+      const got = Math.max(0, Math.min(Number(incoming.got_score) || 0, full));
+      const status = got >= full ? 'hit' : got > 0 ? 'partial' : 'miss';
+      return { ...p, got_score: Math.round(got * 10) / 10, status, edited_by_teacher: true };
+    });
+
+    const { details, total } = recomputeByPoints(questions, feedback.score_details || [], points);
+    const paperTotal = questions.reduce((sum, q) => sum + (Number(q.score) || 0), 0);
+    const isPass = total >= (paperTotal > 0 ? paperTotal * 0.6 : 60) ? 1 : 0;
+
+    const nextFeedback = {
+      ...feedback,
+      points,
+      score_details: details,
+      manual_adjusted: true,
+      points_reviewed_at: new Date().toISOString()
+    };
+
+    await pool.query(
+      'UPDATE student_paper_record SET score = ?, is_pass = ?, ai_feedback = ? WHERE id = ?',
+      [total, isPass, JSON.stringify(nextFeedback), recordId]
+    );
+
+    const stats = { hit: 0, partial: 0, miss: 0 };
+    points.forEach(p => { if (stats[p.status] !== undefined) stats[p.status] += 1; });
+
+    success(res, {
+      record_id: Number(recordId),
+      score: total,
+      is_pass: isPass,
+      review_status: rec.review_status || 'pending',
+      points,
+      point_stats: stats
+    }, '要点已保存，确认入库后计入统计');
+  } catch (err) {
+    console.error(err);
+    fail(res, '保存要点失败');
+  }
+});
+
+/**
+ * POST /api/review/record/:id/confirm
+ * 确认入库：教师核对完成后写入正式成绩，参与统计与徽章、考试资格判定
+ */
+router.post('/record/:id/confirm', async (req, res) => {
+  const recordId = req.params.id;
+  try {
+    const [records] = await pool.query(
+      `SELECT spr.*, p.paper_type, p.course_id
+       FROM student_paper_record spr JOIN paper p ON spr.paper_id = p.id
+       WHERE spr.id = ?`,
+      [recordId]
+    );
+    if (records.length === 0) return fail(res, '作答记录不存在');
+    const rec = records[0];
+    if (!(await canAccessCourse(req.user, rec.course_id))) return fail(res, '无权限', 403);
+
+    let feedback = {};
+    try { feedback = JSON.parse(rec.ai_feedback || '{}') || {}; } catch (_) { feedback = {}; }
+    if (!Array.isArray(feedback.points) || feedback.points.length === 0) {
+      return fail(res, '该答卷还没有要点批阅结果，无法确认');
+    }
+
+    await pool.query(
+      `UPDATE student_paper_record
+       SET review_status = 'confirmed', confirmed_at = NOW(), confirmed_by = ?
+       WHERE id = ?`,
+      [req.user.id, recordId]
+    );
+
+    // 确认后重新核对徽章与考试资格（教师可能已调整分数）
+    const revoked = await syncAfterPaperInvalidated(
+      rec.student_id, rec.paper_id, rec.course_id, rec.paper_type
+    );
+    const earned = await awardForSubmission(
+      rec.student_id,
+      { id: rec.paper_id, paper_type: rec.paper_type },
+      Number(rec.score) || 0,
+      rec.is_pass === 1
+    );
+
+    success(res, {
+      record_id: Number(recordId),
+      score: Number(rec.score) || 0,
+      is_pass: rec.is_pass,
+      review_status: 'confirmed',
+      revoked_badges: revoked,
+      new_badges: earned
+    }, '已确认入库，成绩计入统计');
+  } catch (err) {
+    console.error(err);
+    fail(res, '确认入库失败');
+  }
+});
+
+/**
+ * POST /api/review/record/:id/ai-review
+ * 重新调用模型生成要点（教师对 AI 结论不满意时可重跑），不改变确认状态
+ */
+router.post('/record/:id/ai-review', async (req, res) => {
+  const recordId = req.params.id;
+  try {
+    const [records] = await pool.query(
+      `SELECT spr.*, p.paper_type, p.course_id
+       FROM student_paper_record spr JOIN paper p ON spr.paper_id = p.id
+       WHERE spr.id = ?`,
+      [recordId]
+    );
+    if (records.length === 0) return fail(res, '作答记录不存在');
+    const rec = records[0];
+    if (!(await canAccessCourse(req.user, rec.course_id))) return fail(res, '无权限', 403);
+
+    const [questions] = await pool.query('SELECT * FROM question WHERE paper_id = ? ORDER BY id', [rec.paper_id]);
+    let answers = {};
+    try { answers = JSON.parse(rec.student_answers || '{}') || {}; } catch (_) {}
+
+    const paperForGrade = {
+      type: rec.paper_type,
+      questions: questions.map(q => ({
+        id: q.id, type: q.question_type, question_type: q.question_type, title: q.title,
+        options: [q.option_a, q.option_b, q.option_c, q.option_d].filter(Boolean),
+        answer: q.answer, score: q.score, analysis: q.analysis
+      }))
+    };
+
+    const { gradePaperDetailed } = require('../agents/doubao');
+    const result = await gradePaperDetailed(paperForGrade, answers);
+
+    let feedback = {};
+    try { feedback = JSON.parse(rec.ai_feedback || '{}') || {}; } catch (_) { feedback = {}; }
+    const nextFeedback = {
+      ...feedback,
+      ...result,
+      manual_adjusted: false,
+      points_regenerated_at: new Date().toISOString()
+    };
+
+    const paperTotal = questions.reduce((sum, q) => sum + (Number(q.score) || 0), 0);
+    const isPass = Number(result.total_score) >= (paperTotal > 0 ? paperTotal * 0.6 : 60) ? 1 : 0;
+
+    await pool.query(
+      'UPDATE student_paper_record SET score = ?, is_pass = ?, ai_feedback = ? WHERE id = ?',
+      [result.total_score, isPass, JSON.stringify(nextFeedback), recordId]
+    );
+
+    success(res, {
+      record_id: Number(recordId),
+      score: result.total_score,
+      is_pass: isPass,
+      points: result.points || [],
+      graded_by: result.graded_by,
+      summary: result.summary || ''
+    }, 'AI 已重新生成要点，请核对后确认入库');
+  } catch (err) {
+    console.error(err);
+    fail(res, 'AI 重新批阅失败');
+  }
+});
+
+/**
+ * GET /api/review/record/:id/reviewer-sessions
+ * 查看该答卷下学生的 AI 考官复盘记录（教师看自己学生，组长看全部）
+ */
+router.get('/record/:id/reviewer-sessions', async (req, res) => {
+  const recordId = req.params.id;
+  try {
+    const [records] = await pool.query(
+      `SELECT spr.student_id, p.course_id, u.name AS student_name
+       FROM student_paper_record spr
+       JOIN paper p ON spr.paper_id = p.id
+       JOIN "user" u ON spr.student_id = u.id
+       WHERE spr.id = ?`,
+      [recordId]
+    );
+    if (records.length === 0) return fail(res, '作答记录不存在');
+    const rec = records[0];
+    if (!(await canAccessCourse(req.user, rec.course_id))) return fail(res, '无权限', 403);
+
+    const [sessions] = await pool.query(
+      `SELECT id, title, create_time, updated_at, conclusion
+       FROM chat_conversation
+       WHERE record_id = ? AND session_type = 'reviewer'
+       ORDER BY updated_at DESC`,
+      [recordId]
+    );
+
+    const result = [];
+    for (const s of sessions) {
+      let conclusion = null;
+      try { conclusion = s.conclusion ? JSON.parse(s.conclusion) : null; } catch (_) {}
+      const [messages] = await pool.query(
+        `SELECT id, role, message, judgement, round_no, create_time
+         FROM chat_record WHERE conversation_id = ? ORDER BY id`,
+        [s.id]
+      );
+      result.push({
+        id: s.id,
+        title: s.title,
+        create_time: s.create_time,
+        updated_at: s.updated_at,
+        conclusion,
+        student_name: rec.student_name,
+        messages: messages.map(m => ({
+          id: m.id,
+          role: m.role,
+          content: m.message,
+          judgement: m.judgement || null,
+          round_no: m.round_no || 0
+        }))
+      });
+    }
+
+    success(res, { student_name: rec.student_name, sessions: result });
+  } catch (err) {
+    console.error(err);
+    fail(res, '查询复盘记录失败');
   }
 });
 

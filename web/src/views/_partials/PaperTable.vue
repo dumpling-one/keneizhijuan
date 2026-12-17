@@ -278,7 +278,7 @@ const filePreviewType = computed(() => {
 })
 
 function questionTypeLabel(t) {
-  return { single: '单选题', multi: '多选题', code: '编程题' }[t] || t
+  return { single: '单选题', multi: '多选题', code: '编程题', fill: '程序填空题', fix: '程序改错题' }[t] || t
 }
 
 function difficultyLabel(d) {

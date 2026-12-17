@@ -53,17 +53,81 @@
           <el-table-column prop="submit_time" label="提交时间" width="180">
             <template #default="{ row }">{{ formatDateTime(row.submit_time) }}</template>
           </el-table-column>
+          <el-table-column label="操作" width="170" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="openRecord(row)">查看要点</el-button>
+              <el-button
+                link
+                type="warning"
+                @click="openReviewer(row)"
+              >AI 考官复盘</el-button>
+            </template>
+          </el-table-column>
         </el-table>
       </el-card>
     </template>
+
+    <!-- 答卷要点详情 -->
+    <el-dialog v-model="detailVisible" width="720px" top="8vh" destroy-on-close>
+      <template #header>
+        <div class="rec-dialog-head">
+          <div class="rec-dialog-title">{{ detail?.title || '答卷详情' }}</div>
+          <div class="rec-dialog-meta" v-if="detail">
+            <span class="rec-score">{{ detail.score }} 分</span>
+            <el-tag size="small" :type="detail.is_pass ? 'success' : 'danger'">
+              {{ detail.is_pass ? '通过' : '未通过' }}
+            </el-tag>
+            <span class="rec-type">{{ paperTypeText(detail.paper_type) }}</span>
+          </div>
+        </div>
+      </template>
+
+      <div v-loading="detailLoading" class="rec-body">
+        <div v-if="points.length" class="rec-points">
+          <div class="rp-head">
+            <span>评分要点</span>
+            <span class="rp-sum">命中 {{ hitCount }} / {{ points.length }} 条</span>
+          </div>
+          <div v-for="(p, i) in points" :key="i" :class="['rp-row', p.status]">
+            <span class="rp-dot"></span>
+            <div class="rp-main">
+              <div class="rp-text">{{ p.point }}</div>
+              <div class="rp-meta">
+                <span class="rp-status">{{ statusLabel(p.status) }}</span>
+                <span v-if="p.status !== 'hit' && p.error_type"> · 错因：{{ p.error_type }}</span>
+                <span v-if="p.comment"> · {{ p.comment }}</span>
+              </div>
+            </div>
+            <span class="rp-score">{{ p.got_score }}/{{ p.full_score }}</span>
+          </div>
+          <div class="rp-tip">要点由 AI 依据评分标准逐条判断，教师核对确认后计入正式成绩</div>
+        </div>
+        <el-empty v-else description="本次答卷暂无要点批阅结果" :image-size="70" />
+      </div>
+
+      <template #footer>
+        <el-button @click="detailVisible = false">关闭</el-button>
+        <el-button type="warning" plain @click="startReviewerFromDetail">
+          进入 AI 考官复盘
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <ReviewerChat
+      v-model="reviewerVisible"
+      :record-id="reviewerRecord?.id"
+      :paper-title="reviewerRecord?.title || ''"
+    />
   </div>
 </template>
 
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
-import { getAnswerRecords } from '@/api/answer'
+import { ElMessage } from 'element-plus'
+import { getAnswerRecords, getAnswerRecord } from '@/api/answer'
 import { formatDateTime } from '@/utils/datetime'
+import ReviewerChat from '@/components/ReviewerChat.vue'
 import {
   studentCourseId, studentCourses, currentStudentCourse, loadStudentCourses
 } from '@/utils/studentCourse'
@@ -81,6 +145,9 @@ const passCount = computed(() => records.value.filter(r => r.is_pass).length)
 function paperTypeText(type) {
   return { pre_test: '摸底卷', practice: '定向补练', final_test: '终结考试', daily_practice: '考前练习' }[type] || type
 }
+function statusLabel(status) {
+  return status === 'hit' ? '已命中' : status === 'partial' ? '部分命中' : '未命中'
+}
 
 async function loadRecords() {
   if (!studentCourseId.value) {
@@ -94,6 +161,63 @@ async function loadRecords() {
   } finally {
     loading.value = false
   }
+}
+
+// ===== 答卷要点详情 =====
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detail = ref(null)
+
+const points = computed(() => {
+  try {
+    const feedback = JSON.parse(detail.value?.ai_feedback || '{}')
+    return Array.isArray(feedback.points) ? feedback.points : []
+  } catch (_) {
+    return []
+  }
+})
+const hitCount = computed(() => points.value.filter(p => p.status === 'hit').length)
+const hasMissed = computed(() => points.value.some(p => p.status !== 'hit'))
+
+function parseRecordPoints(row) {
+  try {
+    const feedback = JSON.parse(row?.ai_feedback || '{}')
+    return Array.isArray(feedback.points) ? feedback.points : []
+  } catch (_) {
+    return []
+  }
+}
+function rowHasMiss(row) {
+  return parseRecordPoints(row).some(p => p.status !== 'hit')
+}
+
+async function openRecord(row) {
+  detailVisible.value = true
+  detailLoading.value = true
+  detail.value = row
+  try {
+    const full = await getAnswerRecord(row.id)
+    if (full) detail.value = { ...row, ...full }
+  } catch (e) {
+    ElMessage.error('加载答卷详情失败')
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+// ===== AI 考官复盘 =====
+const reviewerVisible = ref(false)
+const reviewerRecord = ref(null)
+
+function openReviewer(row) {
+  reviewerRecord.value = row
+  reviewerVisible.value = true
+}
+
+function startReviewerFromDetail() {
+  reviewerRecord.value = detail.value
+  detailVisible.value = false
+  reviewerVisible.value = true
 }
 
 watch(
@@ -158,5 +282,102 @@ onMounted(loadStudentCourses)
 .table-card {
   border: none;
   border-radius: 14px;
+}
+
+.rec-dialog-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rec-dialog-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: #1c3d63;
+}
+.rec-dialog-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: #8197b0;
+}
+.rec-score {
+  font-size: 26px;
+  font-weight: 800;
+  color: #3f8ef0;
+}
+.rec-body {
+  max-height: 58vh;
+  overflow-y: auto;
+}
+.rec-points {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #f7fafd;
+  border: 1px solid #e3ecf5;
+}
+.rp-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 14px;
+  font-weight: 700;
+  color: #1c3d63;
+  margin-bottom: 10px;
+}
+.rp-sum {
+  font-size: 12px;
+  font-weight: 500;
+  color: #8ba3bd;
+}
+.rp-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: #fff;
+  border-left: 3px solid #ccd8e5;
+}
+.rp-row + .rp-row {
+  margin-top: 8px;
+}
+.rp-row.hit { border-left-color: #67c23a; }
+.rp-row.partial { border-left-color: #e6a23c; }
+.rp-row.miss { border-left-color: #f56c6c; }
+.rp-dot {
+  width: 7px;
+  height: 7px;
+  margin-top: 7px;
+  border-radius: 50%;
+  background: #c7d3e0;
+  flex: none;
+}
+.rp-row.hit .rp-dot { background: #67c23a; }
+.rp-row.partial .rp-dot { background: #e6a23c; }
+.rp-row.miss .rp-dot { background: #f56c6c; }
+.rp-main { flex: 1; min-width: 0; }
+.rp-text {
+  font-size: 13.5px;
+  color: #22354a;
+  line-height: 1.6;
+}
+.rp-meta {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #8ba3bd;
+  line-height: 1.6;
+}
+.rp-status { color: #55708c; }
+.rp-score {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #2f6fd0;
+}
+.rp-tip {
+  margin-top: 12px;
+  font-size: 12px;
+  color: #9aabbb;
+  text-align: center;
 }
 </style>

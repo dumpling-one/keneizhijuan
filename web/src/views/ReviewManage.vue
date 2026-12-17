@@ -128,8 +128,19 @@
             <span class="score-num">{{ detail.record?.score ?? '—' }}</span>
             <span class="score-unit">分</span>
           </div>
-          <div class="score-status">{{ detail.record?.is_pass ? '已通过' : '未通过' }}</div>
+          <div class="score-status">
+            {{ detail.record?.is_pass ? '已通过' : '未通过' }}
+            <span
+              class="review-flag"
+              :class="detail.record?.review_status === 'confirmed' ? 'confirmed' : 'pending'"
+            >
+              {{ detail.record?.review_status === 'confirmed' ? '批阅已确认' : '待教师确认' }}
+            </span>
+          </div>
           <div v-if="detail.summary" class="score-summary">{{ detail.summary }}</div>
+          <div v-if="detail.point_stats" class="point-brief">
+            要点命中 {{ detail.point_stats.hit }} · 部分命中 {{ detail.point_stats.partial }} · 未命中 {{ detail.point_stats.miss }}
+          </div>
         </div>
 
         <el-alert
@@ -137,7 +148,7 @@
           type="warning"
           :closable="false"
           show-icon
-          title="AI 批阅可能存在误判，可在每题右侧直接修改得分；总分、是否通过、终结考试资格与徽章会同步更新"
+          title="请按评分要点逐条核对：勾选表示命中，可改分值表示部分命中；确认入库后成绩才参与统计、排名与终结考试判定"
         />
 
         <!-- 逐题详情 -->
@@ -190,6 +201,44 @@
           </div>
           <div v-if="q.feedback" class="q-feedback">AI 点评：{{ q.feedback }}</div>
           <div v-if="q.analysis" class="q-analysis">解析：{{ q.analysis }}</div>
+
+          <!-- 评分要点：逐条核对命中情况与错因 -->
+          <div v-if="q.points && q.points.length" class="point-block">
+            <div class="point-block-head">
+              <span>评分要点</span>
+              <span class="point-block-sum">
+                当前 {{ q.points.reduce((s, p) => s + (Number(p.edit_score) || 0), 0) }} / {{ q.score }} 分
+              </span>
+            </div>
+            <div v-for="p in q.points" :key="p.index" :class="['point-row', pointStatus(p)]">
+              <el-checkbox
+                v-model="p.hit"
+                class="point-check"
+                @change="onPointCheck(p)"
+              />
+              <div class="point-main">
+                <div class="point-text">{{ p.point }}</div>
+                <div class="point-meta">
+                  <el-tag size="small" :type="pointTagType(p)" effect="plain">{{ pointLabel(p) }}</el-tag>
+                  <span v-if="pointStatus(p) !== 'hit' && p.error_type" class="point-error">错因：{{ p.error_type }}</span>
+                  <span v-if="p.comment" class="point-comment">{{ p.comment }}</span>
+                </div>
+              </div>
+              <div class="point-score">
+                <el-input-number
+                  v-model="p.edit_score"
+                  :min="0"
+                  :max="Number(p.full_score)"
+                  :step="1"
+                  size="small"
+                  controls-position="right"
+                  style="width: 92px"
+                  @change="onPointScore(p)"
+                />
+                <span class="point-full">/ {{ p.full_score }}</span>
+              </div>
+            </div>
+          </div>
         </div>
 
         <el-empty v-if="!detailLoading && (!detail.questions || detail.questions.length === 0)" description="该试卷暂无题目" />
@@ -197,15 +246,62 @@
 
       <template #footer>
         <div class="detail-footer">
-          <el-button @click="closeDetail">关闭</el-button>
-          <el-button type="warning" :loading="acting" @click="handleRedo">
-            <el-icon style="margin-right:4px"><RefreshLeft /></el-icon>打回重做
-          </el-button>
-          <el-button v-if="canHardDelete" type="danger" :loading="acting" @click="handleHardDelete">
-            <el-icon style="margin-right:4px"><DeleteFilled /></el-icon>彻底删除
-          </el-button>
+          <div class="footer-left">
+            <el-button :loading="reviewerLoading" @click="openReviewerSessions">
+              <el-icon style="margin-right:4px"><ChatLineSquare /></el-icon>学生复盘记录
+            </el-button>
+            <el-button :loading="regenerating" @click="handleRegeneratePoints">AI 重新批阅</el-button>
+          </div>
+          <div class="footer-right">
+            <el-button @click="closeDetail">关闭</el-button>
+            <el-button type="warning" :loading="acting" @click="handleRedo">
+              <el-icon style="margin-right:4px"><RefreshLeft /></el-icon>打回重做
+            </el-button>
+            <el-button v-if="canHardDelete" type="danger" :loading="acting" @click="handleHardDelete">
+              <el-icon style="margin-right:4px"><DeleteFilled /></el-icon>彻底删除
+            </el-button>
+            <el-button :loading="savingPoints" @click="handleSavePoints">保存要点</el-button>
+            <el-button
+              type="primary"
+              :loading="confirming"
+              :disabled="detail.record?.review_status === 'confirmed'"
+              @click="handleConfirm"
+            >{{ detail.record?.review_status === 'confirmed' ? '已确认入库' : '确认入库' }}</el-button>
+          </div>
         </div>
       </template>
+    </el-dialog>
+
+    <!-- 学生 AI 考官复盘记录（教师/组长查看，只看不发问） -->
+    <el-dialog
+      v-model="reviewerVisible"
+      title="学生 AI 考官复盘记录"
+      width="760px"
+      top="6vh"
+      append-to-body
+      destroy-on-close
+    >
+      <div v-loading="reviewerLoading" class="rv-body">
+        <el-empty v-if="!reviewerLoading && !reviewerSessions.length" description="该学生还没有进行 AI 考官复盘" :image-size="80" />
+        <div v-for="s in reviewerSessions" :key="s.id" class="rv-session">
+          <div class="rv-head">
+            <span class="rv-title">{{ s.title }}</span>
+            <span class="rv-time">{{ formatTime(s.updated_at) }}</span>
+          </div>
+          <div class="rv-msgs">
+            <div v-for="m in s.messages" :key="m.id" :class="['rv-msg', m.role]">
+              <span class="rv-role">{{ m.role === 'assistant' ? '考官' : '学生' }}</span>
+              <span class="rv-text">{{ m.content }}</span>
+              <el-tag v-if="m.judgement" size="small" :type="judgeTagType(m.judgement)">{{ judgeLabel(m.judgement) }}</el-tag>
+            </div>
+          </div>
+          <div v-if="s.conclusion" class="rv-conclusion">
+            <div><b>已掌握：</b>{{ (s.conclusion.mastered || []).join('、') || '—' }}</div>
+            <div><b>待巩固：</b>{{ (s.conclusion.to_improve || []).join('、') || '—' }}</div>
+            <div><b>下一步：</b>{{ (s.conclusion.next_steps || []).join('；') || '—' }}</div>
+          </div>
+        </div>
+      </div>
     </el-dialog>
   </div>
 </template>
@@ -213,11 +309,12 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Filter, RefreshLeft, DeleteFilled, CircleCheckFilled, CircleCloseFilled } from '@element-plus/icons-vue'
+import { Filter, RefreshLeft, DeleteFilled, CircleCheckFilled, CircleCloseFilled, ChatLineSquare } from '@element-plus/icons-vue'
 import {
   getCourseTree, getReviewClasses, getReviewStudents,
   getReviewRecords, getReviewRecordDetail, redoRecord, deleteReviewPaper,
-  adjustQuestionScore
+  adjustQuestionScore, saveReviewPoints, confirmReview, regenerateReviewPoints,
+  getReviewerSessions
 } from '@/api/review'
 import PageHeader from '@/components/PageHeader.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
@@ -347,7 +444,12 @@ async function openDetail(row) {
     const res = await getReviewRecordDetail(row.record_id)
     res.questions = (res.questions || []).map(q => ({
       ...q,
-      edit_score: Number(q.got_score) || 0
+      edit_score: Number(q.got_score) || 0,
+      points: (q.points || []).map(p => ({
+        ...p,
+        hit: p.status === 'hit',
+        edit_score: Number(p.got_score) || 0
+      }))
     }))
     detail.value = res
   } catch (e) {
@@ -403,6 +505,136 @@ async function saveQuestionScore(q) {
   } finally {
     savingQId.value = null
   }
+}
+
+// ===== 要点核对与确认入库 =====
+const savingPoints = ref(false)
+const confirming = ref(false)
+const regenerating = ref(false)
+const reviewerVisible = ref(false)
+const reviewerLoading = ref(false)
+const reviewerSessions = ref([])
+
+function pointStatus(p) {
+  const got = Number(p.edit_score) || 0
+  const full = Number(p.full_score) || 0
+  if (full > 0 && got >= full) return 'hit'
+  return got > 0 ? 'partial' : 'miss'
+}
+function pointLabel(p) {
+  const s = pointStatus(p)
+  return s === 'hit' ? '已命中' : s === 'partial' ? '部分命中' : '未命中'
+}
+function pointTagType(p) {
+  const s = pointStatus(p)
+  return s === 'hit' ? 'success' : s === 'partial' ? 'warning' : 'danger'
+}
+function onPointCheck(p) {
+  p.edit_score = p.hit ? (Number(p.full_score) || 0) : 0
+}
+function onPointScore(p) {
+  const full = Number(p.full_score) || 0
+  p.hit = full > 0 && Number(p.edit_score) >= full
+}
+function collectPoints() {
+  const list = []
+  detail.value.questions.forEach(q => {
+    (q.points || []).forEach(p => {
+      list.push({ question_id: q.id, index: p.index, got_score: Number(p.edit_score) || 0 })
+    })
+  })
+  return list
+}
+
+async function handleSavePoints() {
+  if (!detail.value.record) return
+  savingPoints.value = true
+  try {
+    const res = await saveReviewPoints(detail.value.record.id, collectPoints())
+    detail.value.record.score = res.score
+    detail.value.record.is_pass = res.is_pass
+    detail.value.point_stats = res.point_stats
+    detail.value.questions.forEach(q => {
+      const sum = (q.points || []).reduce((s, p) => s + (Number(p.edit_score) || 0), 0)
+      q.got_score = Math.min(sum, Number(q.score))
+      q.edit_score = q.got_score
+      q.is_correct = q.got_score >= Number(q.score)
+    })
+    ElMessage.success(`要点已保存，当前总分 ${res.score} 分；确认入库后才计入统计`)
+    loadRecords()
+  } catch (e) {
+    ElMessage.error('保存要点失败')
+  } finally {
+    savingPoints.value = false
+  }
+}
+
+async function handleConfirm() {
+  try {
+    await ElMessageBox.confirm(
+      '确认入库后，本次成绩将参与统计、排名与终结考试判定，确定继续？',
+      '确认入库',
+      { confirmButtonText: '确认入库', cancelButtonText: '再核对一下', type: 'warning' }
+    )
+  } catch { return }
+  confirming.value = true
+  try {
+    const res = await confirmReview(detail.value.record.id)
+    detail.value.record.review_status = 'confirmed'
+    detail.value.record.score = res.score
+    detail.value.record.is_pass = res.is_pass
+    const extras = []
+    if (res.new_badges?.length) extras.push('获得徽章：' + res.new_badges.map(b => b.name).join('、'))
+    ElMessage.success(`已确认入库，本次成绩 ${res.score} 分${extras.length ? '；' + extras.join('；') : ''}`)
+    loadRecords()
+  } catch (e) {
+    ElMessage.error('确认入库失败')
+  } finally {
+    confirming.value = false
+  }
+}
+
+async function handleRegeneratePoints() {
+  if (!detail.value.record) return
+  try {
+    await ElMessageBox.confirm(
+      '将重新调用 AI 生成评分要点，教师已修改的内容会被覆盖，确定继续？',
+      'AI 重新批阅',
+      { confirmButtonText: '重新生成', cancelButtonText: '取消', type: 'warning' }
+    )
+  } catch { return }
+  regenerating.value = true
+  try {
+    await regenerateReviewPoints(detail.value.record.id)
+    await openDetail({ record_id: detail.value.record.id })
+    ElMessage.success('AI 已重新生成要点，请核对后确认入库')
+  } catch (e) {
+    ElMessage.error('AI 重新批阅失败')
+  } finally {
+    regenerating.value = false
+  }
+}
+
+async function openReviewerSessions() {
+  if (!detail.value.record) return
+  reviewerVisible.value = true
+  reviewerLoading.value = true
+  reviewerSessions.value = []
+  try {
+    const res = await getReviewerSessions(detail.value.record.id)
+    reviewerSessions.value = res.sessions || []
+  } catch (e) {
+    ElMessage.error('加载复盘记录失败')
+  } finally {
+    reviewerLoading.value = false
+  }
+}
+
+function judgeLabel(j) {
+  return { solid: '真懂', partial: '半懂', none: '未懂' }[j] || j
+}
+function judgeTagType(j) {
+  return j === 'solid' ? 'success' : j === 'partial' ? 'warning' : 'danger'
 }
 
 function closeDetail() {
@@ -474,7 +706,7 @@ function typeTagColor(t) {
   return { daily_practice: 'success', practice: 'warning', pre_test: 'info', final_test: 'danger' }[t] || ''
 }
 function qTypeLabel(t) {
-  return { single: '单选题', multi: '多选题', code: '编程题' }[t] || t
+  return { single: '单选题', multi: '多选题', code: '编程题', fill: '程序填空题', fix: '程序改错题' }[t] || t
 }
 function qTypeColor(t) {
   return { single: '', multi: 'success', code: 'warning' }[t] || ''
@@ -679,7 +911,184 @@ onMounted(loadCourseTree)
 
 .detail-footer {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
+}
+.footer-left,
+.footer-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 批阅状态标记 */
+.review-flag {
+  display: inline-block;
+  margin-left: 10px;
+  padding: 2px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.review-flag.pending {
+  color: #b8860b;
+  background: #fdf3d8;
+  border: 1px solid #f3dcae;
+}
+.review-flag.confirmed {
+  color: #2f7a4d;
+  background: #e8f6ee;
+  border: 1px solid #c6e6d4;
+}
+.point-brief {
+  margin-top: 8px;
+  font-size: 12.5px;
+  opacity: .92;
+}
+
+/* 评分要点 */
+.point-block {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f7f9fc;
+  border: 1px dashed #dbe4ef;
+}
+.point-block-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: #35506e;
+  margin-bottom: 8px;
+}
+.point-block-sum {
+  font-weight: 500;
+  color: #7c90a8;
+}
+.point-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff;
+  border-left: 3px solid #cbd6e3;
+}
+.point-row + .point-row {
+  margin-top: 8px;
+}
+.point-row.hit {
+  border-left-color: #67c23a;
+}
+.point-row.partial {
+  border-left-color: #e6a23c;
+}
+.point-row.miss {
+  border-left-color: #f56c6c;
+}
+.point-check {
+  margin-top: 2px;
+}
+.point-main {
+  flex: 1;
+  min-width: 0;
+}
+.point-text {
+  font-size: 13.5px;
+  color: #22354a;
+  line-height: 1.6;
+}
+.point-meta {
+  margin-top: 5px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #7c90a8;
+}
+.point-error {
+  color: #c45656;
+}
+.point-comment {
+  color: #8899ab;
+}
+.point-score {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.point-full {
+  font-size: 12px;
+  color: #9aa9ba;
+}
+
+/* 复盘记录 */
+.rv-body {
+  max-height: 62vh;
+  overflow-y: auto;
+}
+.rv-session {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #f7f9fc;
+  border: 1px solid #e4ebf3;
+}
+.rv-session + .rv-session {
+  margin-top: 14px;
+}
+.rv-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 600;
+  color: #22354a;
+  margin-bottom: 10px;
+}
+.rv-time {
+  font-size: 12px;
+  font-weight: 400;
+  color: #94a5b7;
+}
+.rv-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.7;
+  padding: 6px 0;
+}
+.rv-role {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  background: #e8eef7;
+  color: #4a6785;
+  margin-top: 2px;
+}
+.rv-msg.assistant .rv-role {
+  background: #e6f0fd;
+  color: #2b6cb0;
+}
+.rv-text {
+  flex: 1;
+  white-space: pre-wrap;
+  color: #2f4356;
+}
+.rv-conclusion {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed #d8e2ee;
+  font-size: 12.5px;
+  line-height: 1.9;
+  color: #55708c;
 }
 </style>
