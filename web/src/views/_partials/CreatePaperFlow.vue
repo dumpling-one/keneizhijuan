@@ -51,7 +51,7 @@
           <el-icon class="el-icon--upload"><UploadFilled /></el-icon>
           <div class="el-upload__text">点击选择本地习题文件（支持任意格式，系统自动识别解析）</div>
           <template #tip>
-            <div class="el-upload__tip">推荐 PDF / Word(.docx) / TXT 等文字版习题；单个文件不超过 20MB，旧版 .doc、扫描件与图片暂无法识别</div>
+            <div class="el-upload__tip">推荐 PDF / Word(.docx) / TXT 等文字版习题；单个文件不超过 15MB，旧版 .doc、扫描件与图片暂无法识别</div>
           </template>
         </el-upload>
       </el-form-item>
@@ -366,7 +366,7 @@ function closeFlow() {
 }
 
 function handleManualFileChange(file) {
-  const MAX_MB = 20
+  const MAX_MB = 15
   const size = file.size || file.raw?.size || 0
   if (size > MAX_MB * 1024 * 1024) {
     ElMessage.error(`文件过大（${(size / 1024 / 1024).toFixed(1)}MB），请压缩到 ${MAX_MB}MB 以内再上传`)
