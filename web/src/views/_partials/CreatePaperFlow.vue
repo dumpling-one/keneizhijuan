@@ -101,6 +101,17 @@
         共生成 <b>{{ questions.length }}</b> 题，总分 <b>{{ previewTotalScore }}</b> 分。可逐题修改，确认无误后点击「下一步」设置考试时间。
       </div>
 
+      <div class="bulk-score">
+        <span class="bulk-label">批量设分值</span>
+        <div v-for="t in scoreTypes" :key="t.type" class="bulk-item">
+          <span class="bulk-name">{{ t.label }}</span>
+          <el-input-number v-model="bulkScores[t.type]" :min="0" :max="100" size="small" :controls="false" style="width: 58px" />
+          <span class="bulk-count">{{ countByType(t.type) }} 题</span>
+        </div>
+        <el-button type="primary" size="small" plain @click="applyBulkScores">应用到对应题型</el-button>
+        <span class="bulk-tip">只改分值，不动题目内容</span>
+      </div>
+
       <div v-for="(q, idx) in questions" :key="idx" class="q-card">
         <div class="q-head">
           <span class="q-idx">{{ idx + 1 }}.</span>
@@ -296,6 +307,33 @@ const editingIdx = ref(-1)
 const totalCount = computed(() => typeRows.reduce((s, t) => s + (Number(counts[t.value]) || 0), 0))
 const totalAiScore = computed(() => typeRows.reduce((s, t) => s + (Number(counts[t.value]) || 0) * (Number(scores[t.value]) || 0), 0))
 const previewTotalScore = computed(() => questions.value.reduce((s, q) => s + (Number(q.score) || 0), 0))
+
+// 预览页按题型批量设置分值
+const scoreTypes = [
+  { type: 'single', label: '单选' },
+  { type: 'multi', label: '多选' },
+  { type: 'code', label: '编程' },
+  { type: 'fill', label: '填空' },
+  { type: 'fix', label: '改错' }
+]
+const bulkScores = reactive({ single: 3, multi: 4, code: 10, fill: 4, fix: 6 })
+
+function countByType(type) {
+  return questions.value.filter(q => q.question_type === type).length
+}
+
+function applyBulkScores() {
+  let changed = 0
+  questions.value.forEach(q => {
+    const v = Number(bulkScores[q.question_type])
+    if (v > 0 && Number(q.score) !== v) {
+      q.score = v
+      changed++
+    }
+  })
+  if (changed) ElMessage.success(`已按题型批量设置分值，共更新 ${changed} 题`)
+  else ElMessage.info('对应题型没有需要更新的题目')
+}
 
 const dialogTitle = computed(() => {
   if (step.value === 'mode') return '新建试卷'
@@ -614,6 +652,39 @@ async function confirmSchedule() {
 }
 .preview-summary b {
   color: #1d5ba0;
+}
+.bulk-score {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  background: #f4f8fd;
+  border: 1px solid #dbe9f8;
+  border-radius: 8px;
+}
+.bulk-score .bulk-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d5ba0;
+}
+.bulk-score .bulk-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.bulk-score .bulk-name {
+  font-size: 13px;
+  color: #606266;
+}
+.bulk-score .bulk-count {
+  font-size: 12px;
+  color: #909399;
+}
+.bulk-score .bulk-tip {
+  font-size: 12px;
+  color: #a0a6ad;
 }
 .q-card {
   border: 1px solid var(--line-soft);

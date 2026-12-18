@@ -39,6 +39,17 @@ function decodeFileName(name) {
   }
 }
 
+// 清洗解析出的文本：去掉控制字符与常见乱码痕迹，压缩多余空行，便于模型稳定识别题目
+function cleanExtractedText(text) {
+  return String(text || '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/锟斤拷|烫烫烫|屯屯屯/g, '')
+    .replace(/\uFFFD/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 // 校验试卷存在及操作权限
 async function getPaperForEdit(user, paperId) {
   const [rows] = await pool.query(
@@ -420,7 +431,7 @@ router.post('/upload-parse', auth, paperUpload.single('file'), async (req, res) 
     );
     const paperId = created.insertId;
 
-    const text = await extractText(req.file.buffer, path.extname(file_name));
+    const text = cleanExtractedText(await extractText(req.file.buffer, path.extname(file_name)));
     if (!text.trim()) {
       return fail(res, '未能从该文件中识别到习题文本，请确认文件为可读取的文字版习题（扫描件/图片暂不支持）');
     }
