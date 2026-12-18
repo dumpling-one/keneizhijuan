@@ -880,9 +880,11 @@ async function extractQuestions(fileText, fileName = '') {
       role: 'system',
       content: `你是 Java 试卷题目整理专家。请从给定的习题文件文本中识别每一道题目，并整理成结构化 JSON。
 规则：
-- question_type 只能是 single（单选）/ multi（多选）/ code（编程）
+- question_type 只能是 single（单选）/ multi（多选）/ code（编程）/ fill（程序填空）/ fix（程序改错）
 - difficulty 只能是 simple / middle / hard，不确定时填 middle
 - 单选题答案形如 A；多选题答案形如 A,B；编程题参考答案放在 answer 字段
+- 程序填空题：题干中用 ___ 表示空格，多个空的答案在 answer 中用 | 分隔，例如 "final|static"
+- 程序改错题：题干给出有错误的代码，answer 填写修改后的正确写法或关键改动
 - 四个选项分别放入 option_a / option_b / option_c / option_d，没有的填 ""
 - 解析放入 analysis 字段，没有则填 ""
 - 只整理文本中真实出现的题目，不得自行编造；无法判断题型时按 single 处理

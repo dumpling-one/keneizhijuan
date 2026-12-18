@@ -52,7 +52,8 @@ app.use('/api/admin', require('./routes/admin')); // 设备与操作监控（仅
 // 错误处理中间件
 app.use((err, req, res, next) => {
   if (err && err.code === 'LIMIT_FILE_SIZE') {
-    return res.status(413).json({ code: 413, msg: '文件过大：单个文件不能超过 4MB，请压缩后重试' });
+    const mb = err.limit ? Math.round(err.limit / 1024 / 1024) : 0;
+    return res.status(413).json({ code: 413, msg: `文件过大：单个文件不能超过 ${mb || 4}MB，请压缩后重试` });
   }
   if (err && (err.name === 'MulterError' || err.message === '不支持的文件类型')) {
     return res.status(400).json({ code: 400, msg: '文件上传失败：' + err.message });
