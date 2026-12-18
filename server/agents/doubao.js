@@ -914,17 +914,51 @@ async function extractQuestions(fileText, fileName = '') {
     }
   ];
 
-  const result = await callModel(messages, 0.3, 16384, false);
-  if (!result) return { questions: [] };
-  try {
-    const jsonStr = result.replace(/```json|```/g, '').trim();
-    const normalized = normalizePaper(JSON.parse(jsonStr), []);
-    if (!normalized || !Array.isArray(normalized.questions)) return { questions: [] };
-    return normalized;
-  } catch (err) {
-    console.warn('⚠️ AI 题目提取解析失败:', err.message, '响应末尾:', result.slice(-300));
-    return { questions: [] };
+  // 长文档分批解析：单次让模型输出全部题目容易超出输出上限而被截断，导致整份解析失败
+  const systemPrompt = messages[0].content;
+  const fullText = String(fileText || '').slice(0, 60000);
+  if (!fullText.trim()) return { questions: [] };
+
+  const CHUNK = 6000;
+  const chunks = [];
+  let buf = '';
+  for (const line of fullText.split('\n')) {
+    if (buf.length + line.length > CHUNK && buf.length > 0) {
+      chunks.push(buf);
+      buf = '';
+    }
+    buf += line + '\n';
   }
+  if (buf.trim()) chunks.push(buf);
+
+  const all = [];
+  const CONCURRENCY = 3;
+  for (let i = 0; i < chunks.length; i += CONCURRENCY) {
+    const group = chunks.slice(i, i + CONCURRENCY);
+    const batchResults = await Promise.all(group.map(async (chunk, k) => {
+      const idx = i + k;
+      const batch = [
+        { role: 'system', content: systemPrompt },
+        {
+          role: 'user',
+          content: `文件名：${fileName}\n（这是整份试卷的第 ${idx + 1}/${chunks.length} 段，只整理本段出现的完整题目；被分段截断的题目可跳过）\n\n习题内容：\n${chunk}`
+        }
+      ];
+      const result = await callModel(batch, 0.3, 16384, false);
+      if (!result) return [];
+      try {
+        const jsonStr = result.replace(/```json|```/g, '').trim();
+        const normalized = normalizePaper(JSON.parse(jsonStr), []);
+        return normalized && Array.isArray(normalized.questions) ? normalized.questions : [];
+      } catch (err) {
+        console.warn(`⚠️ 第 ${idx + 1}/${chunks.length} 段题目提取解析失败:`, err.message, '响应末尾:', result.slice(-200));
+        return [];
+      }
+    }));
+    batchResults.forEach(list => all.push(...list));
+  }
+  console.log(`📄 题目解析完成：分 ${chunks.length} 段，共整理出 ${all.length} 题`);
+  return { questions: all };
 }
 
 /**
