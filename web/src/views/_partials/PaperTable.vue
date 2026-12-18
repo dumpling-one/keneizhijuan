@@ -59,8 +59,8 @@
     <template #empty>
       <EmptyState
         icon="Document"
-        title="还没有试卷"
-        desc="选择课程后创建第一份试卷，或上传已有试卷让 AI 帮你解析成题库"
+        title="当前课程下暂无试卷"
+        desc="如果你刚创建过试卷，请检查顶部课程/学期是否停在了另一门同名课程上；也可以切换课程或学期后再看看"
       />
     </template>
   </el-table>

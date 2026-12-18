@@ -510,7 +510,8 @@ async function confirmSchedule() {
       duration: scheduleForm.duration
     })
     ElMessage.success('试卷已保存，请在列表中点击「发布」完成发布')
-    emit('created')
+    const createdCourseId = createMode.value === 'ai' ? aiForm.course_id : manualForm.course_id
+    emit('created', { course_id: createdCourseId, paper_type: props.activeType })
     emit('update:modelValue', false)
   } finally {
     publishing.value = false

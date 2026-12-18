@@ -13,7 +13,10 @@
         </el-select>
         <span class="filter-label" style="margin-left: 8px">课程小类：</span>
         <el-select v-model="courseId" placeholder="请选择课程" style="width: 300px" @change="loadList">
-          <el-option v-for="c in semesterCourses" :key="c.id" :label="courseLabel(c)" :value="c.id" />
+          <el-option v-for="c in semesterCourses" :key="c.id" :label="courseLabel(c)" :value="c.id">
+            <span>{{ c.course_name }}</span>
+            <span class="option-extra">{{ c.teacher_name || '未分配教师' }} · {{ c.student_count || 0 }}人</span>
+          </el-option>
         </el-select>
         <span class="filter-label" style="margin-left: 8px">学期：</span>
         <el-select v-model="semester" placeholder="全部学期" style="width: 160px" @change="handleSemesterChange">
@@ -42,7 +45,7 @@
       v-model="showCreateDialog"
       :courses="semesterCourses"
       :active-type="activeType"
-      @created="loadList"
+      @created="handleCreated"
     />
 
     <QuestionEditor
@@ -132,8 +135,7 @@ async function loadList() {
   if (!courseId.value) {
     list.value = []
     return
-  }
-  loading.value = true
+  }  loading.value = true
   try {
     const res = await getPaperList({
       course_id: courseId.value,
@@ -143,6 +145,20 @@ async function loadList() {
   } finally {
     loading.value = false
   }
+}
+
+// 新建试卷完成后，自动切到该试卷所属课程与类型，避免因课程筛选不一致而看不到刚建的卷
+async function handleCreated(payload) {
+  const target = courses.value.find(c => c.id === Number(payload?.course_id))
+  if (target) {
+    const cat = target.category_name || '未分类'
+    if (cat !== bigCategory.value) bigCategory.value = cat
+    semester.value = target.semester || ''
+    courseId.value = target.id
+  }
+  if (payload?.paper_type) activeType.value = payload.paper_type
+  await loadList()
+  if (target) ElMessage.success(`已切换到课程「${target.course_name}」，可在此发布`)
 }
 
 function openCreateDialog() {
@@ -168,6 +184,12 @@ onMounted(async () => {
 <style scoped>
 .paper-manage {
   padding: 2px 2px 0;
+}
+.option-extra {
+  float: right;
+  margin-left: 12px;
+  color: #909399;
+  font-size: 12px;
 }
 
 .page-head {
